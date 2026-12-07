@@ -1,0 +1,28 @@
+; Enchant settings of Flashkamet: made in enchant.html (Library\Enchanter), read by enchant.txt on the fly
+run=0
+run_id=
+cryst_id=
+delay_ms=200
+put_ms=2000
+order=seq
+max_scrolls=0
+done_max=0
+stop_on_break=0
+chat=0
+sound=1
+debug=1
+
+[job]
+on=1
+name=Диапазон 1
+from=0
+to=3
+scroll=0
+scroll_name=
+stone_on=0
+stone=0
+stone_name=
+stone_from=-1
+stone_to=-1
+cryst=none
+kind=2454|Karmian Gloves

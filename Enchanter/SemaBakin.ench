@@ -1,0 +1,28 @@
+; Enchant settings of SemaBakin: made in enchant.html (Library\Enchanter), read by enchant.txt on the fly
+run=1
+run_id=1796539110792
+cryst_id=
+delay_ms=50
+put_ms=0
+order=seq
+max_scrolls=0
+done_max=0
+stop_on_break=0
+chat=0
+sound=0
+debug=0
+
+[job]
+on=1
+name=Диапазон 1
+from=0
+to=5
+scroll=960
+scroll_name=Scroll: Enchant Armor (S-grade)
+stone_on=0
+stone=0
+stone_name=
+stone_from=-1
+stone_to=-1
+cryst=done
+kind=6684|Sealed Major Arcana Robe

@@ -1,0 +1,66 @@
+uses SysUtils;
+uses WlFarm in 'wl_farm.pas';
+
+// Warlord: Provoke pull of 15 mobs -> 3 AoE skills + auto attack -> loot. Only data here,
+// all logic is in wl_farm.pas. Start the script standing on the spot (inside the bot zone).
+
+begin
+  // interface profile (Library\Configurations): AutoAtk MUST be OFF in it - the script fights
+  SetConfig('WL_aoe_parnasus.xml');
+  SetInterface(true);                  // interface ON: potions, junk delete
+
+  // watched buff ID + buff bypasses (sent in this order)
+  SetBuff(1204, [
+    '_bbs_buffer_show',
+    'book_use?name=s&pre=0&target=Player'
+  ]);
+
+  // pull: Provoke 286 with NO target, pressed when the pile is within 550 (radius 600 - margin)
+  SetProvoke(286, 550);
+  SetPackSize(10);                     // 10 mobs on us -> fight
+
+  // the pile did not aggro after Provoke -> run up to 300 from it and Provoke once more
+  // (still nothing -> that mob is skipped for 30 sec)
+  SetProvokeClose(300);
+
+  // mobs already on us and the next free mob farther than 3000 (or none in sight) -> fight the pack we have
+  SetPullMaxDist(3000);
+
+  // fight: Provoke once every 5 sec (weapon resist -30%, keeps the aggro)
+  SetProvokeEvery(5000);
+
+  // fight skills in priority order, auto attack while all of them are in reuse
+  // AddFightSkill(skill ID, min mobs): used only when at least that many live mobs are within 300 of us
+  // (0 = always)
+  AddFightSkill(48, 5);                // Thunder Storm: only with 5+ mobs round us
+  AddFightSkill(361, 0);
+ 
+  // Thrill Fight (130): cast when the fight starts (again if it falls off in the fight),
+  // taken off (Dispel) when the pack is dead; 2nd = its buff ID (0 = same as the skill)
+  SetFightBuff(130, 0);
+
+  // mobs somebody else fights (they hit / target another player, or lost HP without us) are never
+  // pulled, and no Provoke while such a mob is within 650 of us (on the pull and in the fight)
+  SetSkipForeign(true);
+
+  // no zone active in the bot -> farm this close to the start point
+  SetFarmRadius(2000);
+
+  // nobody on us and no free mobs in sight: false = stand where we are and wait for the respawn,
+  // true = run over the map (the part of the bot zone not visited longest first)
+  SetRoam(false);
+
+  // optional: your own route instead of the auto grid (any number of points, x, y, z)
+  // AddRoamPoint(x1, y1, z1);
+  // AddRoamPoint(x2, y2, z2);
+
+  // supplies (as sh_solo): AddSupply(ITEM, min, max) - less than min -> buy up to max.
+  // Bought at start, after every rebuff and (nobody on us) when something runs low
+  AddSupply(SOULSHOT_S, 5000, 10000);
+  AddSupply(MANA_DRUG,   250,   500);
+
+  // NPCs that are not mobs: never pulled / hit / counted
+  AddIgnoreName('Extractor');
+
+  RunFarm();
+end.
