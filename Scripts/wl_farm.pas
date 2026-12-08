@@ -91,6 +91,7 @@ const
   PULL_NOGAIN_MS   = 20000;   // no new mob on us this long -> fight what we have
   PULL_MAX_MS      = 120000;  // one pull at most this long
   PULL_RUN_MS      = 15000;   // cannot get into Provoke range of a mob this long -> skip it for a while
+  PROVOKE_IN_DIST  = 150;     // outside the zone: Provoke anyway once this close to the mob (it is in the zone)
   PULL_REUSE_WAIT  = 15000;   // at the cast point wait for the Provoke reuse at most this long
   PULL_AGGRO_WAIT  = 1500;    // after Provoke wait this long for the pile to aggro
   MOVE_RESEND_MS   = 1500;    // repeat the run click every N ms (as necro_fight: more often = the server
@@ -124,6 +125,7 @@ const
   ROAM_REACHED     = 200;     // roam: "I am at the point"
   ROAM_RUN_MS      = 30000;   // roam: one run at most this long
   ROAM_STUCK_MS    = 3000;    // roam: not moving this long = no way there, take another point
+  BACK_RUN_MS      = 30000;   // outside the farm area with nobody on us: run back at most this long
 
 var
   // settings (spot script), defaults in RunFarm
@@ -388,6 +390,16 @@ begin
     result := Sqrt(DX * DX + DY * DY) <= FarmRadius;
   end else
     result := Engine.InZone(X, Y, Z);
+end;
+
+// we stand inside the farm area (locals: User.X straight into Engine calls crashed)
+function UserInArea(): boolean;
+var UX, UY, UZ: integer;
+begin
+  UX := User.X;
+  UY := User.Y;
+  UZ := User.Z;
+  result := InFarmArea(UX, UY, UZ);
 end;
 
 // our pet / summon, or a name on the ignore list
@@ -693,7 +705,16 @@ begin
     MZ := NpcList(Idx).Z;
     MName := NpcList(Idx).Name;
 
-    if User.DistTo(MX, MY, MZ) <= CastDist then begin
+    // the mob walked out of the farm area: leave it (we never chase out of the zone)
+    if not InFarmArea(MX, MY, MZ) then begin
+      Engine.Msg('[WL]', MName + ' left the zone, skipping it', 0);
+      Skip(OID);
+      exit;
+    end;
+
+    // Provoke only from INSIDE the farm area (else it pulls the mobs outside the zone): outside ->
+    // keep running towards the mob (it is inside), we come into the zone on the way
+    if (User.DistTo(MX, MY, MZ) <= CastDist) and (UserInArea() or (User.DistTo(MX, MY, MZ) <= PROVOKE_IN_DIST)) then begin
       StopMove();
       if ForeignNear() then begin
         Engine.Msg('[WL]', 'Somebody fights mobs next to ' + MName + ' - no Provoke here, skipping it', 0);
@@ -899,6 +920,37 @@ begin
   result := Round(User.DistTo(NX, NY, NZ));
 end;
 
+// outside the farm area with nobody on us (after a fight / a chase): run back in - to the start point,
+// stop as soon as we are inside
+var
+  LastBackTry: cardinal;
+
+procedure BackToArea();
+var Started, LastMove: cardinal;
+begin
+  if UserInArea() then begin
+    LastBackTry := 0;
+    exit;
+  end;
+  Engine.Msg('[WL]', 'Outside the zone, running back in', 0);
+  Started := GetTickCount;
+  LastMove := 0;
+  while (not User.Dead) and IsOnline() and (not UserInArea()) do begin
+    if CountAggro() > 0 then exit;     // somebody hits us: fight first
+    if GetTickCount - Started > BACK_RUN_MS then begin
+      Engine.Msg('[WL]', 'Could not get back into the zone in ' + IntToStr(BACK_RUN_MS div 1000) + ' sec', 128);
+      exit;
+    end;
+    if (LastMove = 0) or (GetTickCount - LastMove >= MOVE_RESEND_MS) then begin
+      MoveServer(HomeX, HomeY, HomeZ);
+      LastMove := GetTickCount;
+    end;
+    Delay(100);
+  end;
+  StopMove();
+  if UserInArea() then LastBackTry := 0;   // back in: next time again at once
+end;
+
 // pull piles until PackSize mobs are on us (or HP low / nothing more / too long)
 procedure Pull();
 var Cnt, Prev, OID: integer;
@@ -915,6 +967,11 @@ begin
       Prev := Cnt;
     end;
     if Cnt >= PackSize then exit;
+    if (Cnt = 0) and (not UserInArea()) and ((LastBackTry = 0) or (GetTickCount - LastBackTry > 60000)) then begin
+      LastBackTry := GetTickCount;     // could not get in: pull from here, try again in a minute
+      BackToArea();
+      continue;
+    end;
     if Cnt > 0 then begin
       if User.HP < PULL_MIN_HP then begin
         Engine.Msg('[WL]', 'HP low, fighting ' + IntToStr(Cnt), 0);
@@ -1117,6 +1174,7 @@ begin
     DY := DropList(i).Y;
     DZ := DropList(i).Z;
     if User.DistTo(DX, DY, DZ) > PICKUP_RANGE then continue;
+    if not InFarmArea(DX, DY, DZ) then continue;   // never out of the zone for a drop
     Engine.MoveTo(DX, DY, DZ);
     Engine.Pickup;
     Delay(300);

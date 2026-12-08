@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<zone>
+	<ExternalPoly>
+		<points>
+			<point x="137969" y="186212"/>
+			<point x="136781" y="186707"/>
+			<point x="136484" y="187380"/>
+			<point x="136484" y="188885"/>
+			<point x="136999" y="189934"/>
+			<point x="137514" y="190112"/>
+			<point x="138345" y="190409"/>
+			<point x="138741" y="190706"/>
+			<point x="139098" y="191399"/>
+			<point x="139890" y="192290"/>
+			<point x="141117" y="192270"/>
+			<point x="141889" y="191577"/>
+			<point x="142582" y="191161"/>
+			<point x="142840" y="190508"/>
+			<point x="142565" y="189307"/>
+			<point x="142404" y="188760"/>
+			<point x="142480" y="188625"/>
+			<point x="142087" y="187835"/>
+			<point x="142443" y="187010"/>
+			<point x="141693" y="186098"/>
+			<point x="140365" y="186093"/>
+			<point x="139137" y="185954"/>
+		</points>
+	</ExternalPoly>
+	<InternalPolies>
+		<poly>
+			<points>
+				<point x="141135" y="188667"/>
+				<point x="140984" y="188728"/>
+				<point x="140978" y="188905"/>
+				<point x="140989" y="189198"/>
+				<point x="141186" y="189369"/>
+				<point x="141605" y="189531"/>
+				<point x="141746" y="189561"/>
+				<point x="141872" y="189491"/>
+				<point x="141852" y="189198"/>
+				<point x="141689" y="189023"/>
+				<point x="141569" y="188794"/>
+			</points>
+		</poly>
+	</InternalPolies>
+</zone>
