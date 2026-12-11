@@ -40,7 +40,7 @@ unit WlFarm;
 
 interface
 
-uses SysUtils;
+uses SysUtils, Classes;
 
 // supplies for AddSupply (value = inventory item ID), same as necro_fight.pas / spot_farm.pas
 const
@@ -125,7 +125,16 @@ const
   ROAM_REACHED     = 200;     // roam: "I am at the point"
   ROAM_RUN_MS      = 30000;   // roam: one run at most this long
   ROAM_STUCK_MS    = 3000;    // roam: not moving this long = no way there, take another point
-  BACK_RUN_MS      = 30000;   // outside the farm area with nobody on us: run back at most this long
+  BACK_RUN_MS      = 30000;
+  USE_FINDPATH     = true;    // runs follow the bot's FindPath (it goes round the avoid zones drawn on the
+                              //   bot map, as necro_fight); false = one click straight at the goal
+  PATH_REBUILD_MS  = 3000;    // FindPath: rebuild the path this often (the mob moves)
+  PATH_GOAL_MOVED  = 200;     // FindPath: rebuild at once when the goal moved this far
+  PATH_POINT_OK    = 150;     // FindPath: a path point counts as reached this close
+  FIGHT_REACH      = 200;     // fight: the target farther than this and we do not move -> stuck
+  FIGHT_STUCK_MS   = 2500;    // fight: not moving this long while the target is out of reach = stuck
+  FIGHT_UNSTUCK_MS = 3000;    // fight: walk round on a FindPath path at most this long
+  FIGHT_SKIP_MS    = 10000;   // fight: a target we got stuck on is left for this long (others first)   // outside the farm area with nobody on us: run back at most this long
 
 var
   // settings (spot script), defaults in RunFarm
@@ -635,6 +644,119 @@ begin
   MoveServer(UX, UY, UZ);
 end;
 
+// ===================== FindPath runs (as necro_fight: round the avoid zones of the bot map) =====================
+
+var
+  PathX, PathY: array of integer;     // the path points (FindPath), the goal is the last one
+  PathIdx: integer;
+  PathTX, PathTY: integer;            // the goal the path was built for
+  PathBuilt, PathLastMove: cardinal;
+  PathWarned: boolean;
+
+// value of a FindPath list item: the list holds the numbers themselves (not pointers)
+function PathVal(L: TList; i: integer): integer;
+begin
+  result := integer(L[i]);
+end;
+
+// a new goal: build the path again on the next PathTo
+procedure PathReset();
+begin
+  SetLength(PathX, 0);
+  SetLength(PathY, 0);
+  PathIdx := 0;
+  PathBuilt := 0;
+  PathLastMove := 0;
+end;
+
+// FindPath from us to the goal: X, Y, X, Y... checked to be near us; anything odd -> straight
+procedure BuildPath(TX, TY: integer);
+var L: TList;
+  i, n, Cnt, UX, UY, PX, PY: integer;
+  Ok, Valid: boolean;
+begin
+  SetLength(PathX, 0);
+  SetLength(PathY, 0);
+  PathIdx := 0;
+  PathTX := TX;
+  PathTY := TY;
+  PathBuilt := GetTickCount;
+  PathLastMove := 0;
+  UX := User.X;
+  UY := User.Y;
+  L := TList.Create;
+  try
+    Ok := Engine.FindPath(UX, UY, TX, TY, L);
+    Cnt := L.Count;
+    if Ok and (Cnt >= 2) and (Cnt mod 2 = 0) then begin
+      Valid := true;
+      i := 0;
+      while i + 1 < Cnt do begin
+        PX := PathVal(L, i);
+        PY := PathVal(L, i + 1);
+        if (Abs(PX - UX) > 10000) or (Abs(PY - UY) > 10000) then begin Valid := false; break; end;
+        i := i + 2;
+      end;
+      if Valid then begin
+        i := 0;
+        while i + 1 < Cnt do begin
+          n := Length(PathX);
+          SetLength(PathX, n + 1);
+          SetLength(PathY, n + 1);
+          PathX[n] := PathVal(L, i);
+          PathY[n] := PathVal(L, i + 1);
+          i := i + 2;
+        end;
+      end else if not PathWarned then begin
+        Engine.Msg('[WL]', 'FindPath: unexpected numbers, walking straight', 128);
+        PathWarned := true;
+      end;
+    end;
+  except
+    if not PathWarned then Engine.Msg('[WL]', 'FindPath: could not read the path, walking straight', 128);
+    PathWarned := true;
+  end;
+  L.Free;
+end;
+
+// one step towards the goal, non-blocking (call it again and again): the next point of the FindPath
+// path by a click (server path between the points), the goal itself after the last point
+procedure PathTo(TX, TY, TZ: integer);
+var UX, UY, UZ, PZ: integer;
+  DX, DY: double;
+begin
+  if not USE_FINDPATH then begin
+    if (PathLastMove = 0) or (GetTickCount - PathLastMove >= MOVE_RESEND_MS) then begin
+      MoveServer(TX, TY, TZ);
+      PathLastMove := GetTickCount;
+    end;
+    exit;
+  end;
+  DX := TX - PathTX;
+  DY := TY - PathTY;
+  if (PathBuilt = 0) or (GetTickCount - PathBuilt >= PATH_REBUILD_MS) or
+     (Sqrt(DX * DX + DY * DY) > PATH_GOAL_MOVED) then BuildPath(TX, TY);
+
+  UX := User.X;
+  UY := User.Y;
+  UZ := User.Z;
+  while PathIdx < Length(PathX) do begin
+    DX := PathX[PathIdx] - UX;
+    DY := PathY[PathIdx] - UY;
+    if Sqrt(DX * DX + DY * DY) >= PATH_POINT_OK then break;
+    Inc(PathIdx);
+    PathLastMove := 0;               // the next point: click at once
+  end;
+  if (PathLastMove <> 0) and (GetTickCount - PathLastMove < MOVE_RESEND_MS) then exit;
+  if PathIdx >= Length(PathX) - 1 then
+    MoveServer(TX, TY, TZ)           // the last stretch: the goal itself, with its own Z
+  else begin
+    PZ := UZ;
+    MoveServer(PathX[PathIdx], PathY[PathIdx], PZ);
+  end;
+  PathLastMove := GetTickCount;
+end;
+
 // ===================== pull =====================
 
 // nearest free mob (not on us, not ignored, not skipped) inside the farm area; 0 = none
@@ -697,6 +819,7 @@ begin
   LastMove := 0;
   CastDist := PullCastDist;
   Closer := false;                     // the 2nd, closer try is going on
+  PathReset();
   while (not User.Dead) and IsOnline() do begin
     Idx := NpcIdx(OID);
     if (Idx < 0) or NpcList(Idx).Dead or IsAggro(Idx) then exit;   // gone / already on us
@@ -760,10 +883,7 @@ begin
       exit;
     end;
 
-    if (LastMove = 0) or (GetTickCount - LastMove >= MOVE_RESEND_MS) then begin
-      MoveServer(MX, MY, MZ);         // the distance is checked every 100 ms: we stop at CastDist
-      LastMove := GetTickCount;
-    end;
+    PathTo(MX, MY, MZ);               // round the avoid zones; the distance is checked every 100 ms
     Delay(100);
   end;
 end;
@@ -876,6 +996,7 @@ begin
   Started := GetTickCount;
   MovedAt := Started;
   LastMove := 0;
+  PathReset();
   LastX := User.X;
   LastY := User.Y;
   while (not User.Dead) and IsOnline() do begin
@@ -899,10 +1020,7 @@ begin
       RoamSeenAt[k] := GetTickCount;              // taken as visited: another point next time
       exit;
     end;
-    if (LastMove = 0) or (GetTickCount - LastMove >= MOVE_RESEND_MS) then begin
-      MoveServer(TX, TY, TZ);
-      LastMove := GetTickCount;
-    end;
+    PathTo(TX, TY, TZ);
     Delay(100);
   end;
 end;
@@ -935,16 +1053,14 @@ begin
   Engine.Msg('[WL]', 'Outside the zone, running back in', 0);
   Started := GetTickCount;
   LastMove := 0;
+  PathReset();
   while (not User.Dead) and IsOnline() and (not UserInArea()) do begin
     if CountAggro() > 0 then exit;     // somebody hits us: fight first
     if GetTickCount - Started > BACK_RUN_MS then begin
       Engine.Msg('[WL]', 'Could not get back into the zone in ' + IntToStr(BACK_RUN_MS div 1000) + ' sec', 128);
       exit;
     end;
-    if (LastMove = 0) or (GetTickCount - LastMove >= MOVE_RESEND_MS) then begin
-      MoveServer(HomeX, HomeY, HomeZ);
-      LastMove := GetTickCount;
-    end;
+    PathTo(HomeX, HomeY, HomeZ);
     Delay(100);
   end;
   StopMove();
@@ -1018,23 +1134,51 @@ end;
 // ===================== fight =====================
 
 // the nearest mob on us; 0 = none
+var
+  FSkipOID: array[0..7] of integer;   // fight: targets we got stuck on (a rock) ...
+  FSkipUntil: array[0..7] of cardinal; // ... left for a while
+  FSkipHead: integer;
+
+function FightSkipped(OID: integer): boolean;
+var k: integer;
+begin
+  result := false;
+  for k := 0 to 7 do
+    if (FSkipOID[k] = OID) and (GetTickCount < FSkipUntil[k]) then begin
+      result := true;
+      exit;
+    end;
+end;
+
+procedure FightSkip(OID: integer);
+begin
+  FSkipOID[FSkipHead] := OID;
+  FSkipUntil[FSkipHead] := GetTickCount + FIGHT_SKIP_MS;
+  FSkipHead := (FSkipHead + 1) mod 8;
+end;
+
+// the nearest mob on us (a target we got stuck on only if there is nobody else); 0 = none
 function NearestAggro(): integer;
-var i, NX, NY, NZ: integer;
+var i, NX, NY, NZ, Pass: integer;
   D, BestD: double;
 begin
   result := 0;
-  BestD := 999999;
-  for i := 0 to NpcList.Count - 1 do begin
-    if not IsAggro(i) then continue;
-    if IsIgnored(i) then continue;
-    NX := NpcList(i).X;
-    NY := NpcList(i).Y;
-    NZ := NpcList(i).Z;
-    D := User.DistTo(NX, NY, NZ);
-    if D < BestD then begin
-      BestD := D;
-      result := NpcList(i).OID;
+  for Pass := 0 to 1 do begin
+    BestD := 999999;
+    for i := 0 to NpcList.Count - 1 do begin
+      if not IsAggro(i) then continue;
+      if IsIgnored(i) then continue;
+      if (Pass = 0) and FightSkipped(NpcList(i).OID) then continue;
+      NX := NpcList(i).X;
+      NY := NpcList(i).Y;
+      NZ := NpcList(i).Z;
+      D := User.DistTo(NX, NY, NZ);
+      if D < BestD then begin
+        BestD := D;
+        result := NpcList(i).OID;
+      end;
     end;
+    if result <> 0 then exit;
   end;
 end;
 
@@ -1141,20 +1285,88 @@ begin
   end;
 end;
 
+// the auto attack runs STRAIGHT at the target and gets stuck on a rock: walk round it on a FindPath
+// path (it knows the avoid zones), max FIGHT_UNSTUCK_MS; still out of reach -> leave that target a while
+procedure Unstick(OID: integer);
+var Idx, MX, MY, MZ: integer;
+  Started: cardinal;
+  MName: string;
+begin
+  Idx := NpcIdx(OID);
+  if Idx < 0 then exit;
+  MName := NpcList(Idx).Name;
+  Engine.Msg('[WL]', 'Stuck on the way to ' + MName + ', walking round (FindPath)', 0);
+  PathReset();
+  Started := GetTickCount;
+  while (not User.Dead) and (GetTickCount - Started < FIGHT_UNSTUCK_MS) do begin
+    Idx := NpcIdx(OID);
+    if (Idx < 0) or NpcList(Idx).Dead then exit;
+    MX := NpcList(Idx).X;
+    MY := NpcList(Idx).Y;
+    MZ := NpcList(Idx).Z;
+    if User.DistTo(MX, MY, MZ) <= FIGHT_REACH then exit;   // there
+    PathTo(MX, MY, MZ);
+    Delay(100);
+  end;
+  Idx := NpcIdx(OID);
+  if (Idx >= 0) and (not NpcList(Idx).Dead) then begin
+    MX := NpcList(Idx).X;
+    MY := NpcList(Idx).Y;
+    MZ := NpcList(Idx).Z;
+    if User.DistTo(MX, MY, MZ) > FIGHT_REACH then begin
+      Engine.Msg('[WL]', 'Cannot get to ' + MName + ', other mobs first', 0);
+      FightSkip(OID);
+    end;
+  end;
+end;
+
 procedure Fight();
-var OID, Target: integer;
+var OID, Target, Idx, MX, MY, MZ, UX, UY, LastX, LastY: integer;
+  MovedAt: cardinal;
+  DX, DY: double;
 begin
   Engine.Msg('[WL]', 'Fight: ' + IntToStr(CountAggro()) + ' mobs', 0);
   Target := 0;
   FightBuffTry := 0;
+  LastX := User.X;
+  LastY := User.Y;
+  MovedAt := GetTickCount;
   while (CountAggro() > 0) and (not User.Dead) and IsOnline() do begin
     OID := NearestAggro();
     if OID = 0 then break;
     if OID <> Target then begin
       Engine.SetTarget(OID);
       Target := OID;
+      MovedAt := GetTickCount;
       Delay(50);
     end;
+
+    // stuck check: the target out of reach and we do not move (a rock in the way)
+    UX := User.X;
+    UY := User.Y;
+    DX := UX - LastX;
+    DY := UY - LastY;
+    if Sqrt(DX * DX + DY * DY) >= 30 then begin
+      LastX := UX;
+      LastY := UY;
+      MovedAt := GetTickCount;
+    end;
+    Idx := NpcIdx(OID);
+    if Idx >= 0 then begin
+      MX := NpcList(Idx).X;
+      MY := NpcList(Idx).Y;
+      MZ := NpcList(Idx).Z;
+      if User.DistTo(MX, MY, MZ) <= FIGHT_REACH then MovedAt := GetTickCount
+      else if GetTickCount - MovedAt >= FIGHT_STUCK_MS then begin
+        Unstick(OID);
+        Target := 0;                   // target again after the walk
+        LastX := User.X;
+        LastY := User.Y;
+        MovedAt := GetTickCount;
+        continue;
+      end;
+    end;
+
     FightBuffOn();                     // SetFightBuff: on at the start, again if it fell off
     FightStep();
     Delay(50);
