@@ -206,6 +206,27 @@
   .pick .it .ico { width: 22px; height: 22px; }
   .pick .it span { color: var(--dim); font-size: 11px; margin-left: auto; white-space: nowrap; }
   .pick .none { color: var(--dim); padding: 8px; font-size: 12px; }
+  /* the two rule sections: Self on top (its rules win when their conditions hold), the Rotation below */
+  .rsec { margin: 10px 10px 14px; border: 1px solid var(--line2); border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .rsec .rh { display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  .rsec.self .rh { background: rgba(61, 220, 132, .06); border-left: 3px solid #2a6b4a; }
+  .rsec.self .rh b { color: #3ddc84; }
+  .rsec.fight .rh { background: rgba(126, 179, 255, .07); border-left: 3px solid #2f4f7e; }
+  .rsec.fight .rh b { color: #7eb3ff; }
+  .rsec .rh .what { color: var(--text); font-size: 12px; }
+  .rsec .rh .sub { color: var(--muted); font-size: 11px; }
+  .rsec .rh .cnt { margin-left: auto; color: var(--dim); font-size: 11px; }
+  .rsec .empty { margin: 0; border: 0; }
+  .rules tr.r { cursor: grab; }
+  .rules tr.r.dragging { opacity: .35; }
+  .rules tr.r.drop td { border-top: 2px solid #7eb3ff; }
+  .rules .grab { color: var(--dim); cursor: grab; user-select: none; margin-right: 2px; }
+  .tp { padding: 2px 9px; border-radius: 999px; font-size: 11px; border: 1px solid; white-space: nowrap; }
+  .tp.S { color: #7eb3ff; border-color: #2f4f7e; background: rgba(126, 179, 255, .08); }
+  .tp.T { color: #ff9d7e; border-color: #7e452f; background: rgba(255, 157, 126, .08); }
+  .tp.D { color: #c792ea; border-color: #5d3f78; background: rgba(199, 146, 234, .08); }
+  .tp.I { color: #3ddc84; border-color: #2a6b4a; background: rgba(61, 220, 132, .08); }
+  .tp.A { color: #9aa4b2; border-color: #3a4254; background: rgba(154, 164, 178, .08); }
 
   /* ===== mobs ===== */
   table.mobs { width: 100%; border-collapse: collapse; }
@@ -290,19 +311,49 @@
     <section class="page" id="pgFight" data-page="fight">
       <div class="ph"><h2>Fight rules</h2><span class="sub">by priority: every moment the highest rule that may go is used — skills, items, actions, like the bot's Fight settings</span></div>
       <div id="rulesWrap">
+        <div class="addbar" id="farmBar">
+          <span class="muted">Farm type</span>
+          <div class="seg" id="farmMode">
+            <button data-m="solo" title="the usual farm: one target at a time, the rules by priority">By priorities</button>
+            <button data-m="pack" title="gather a pack first (the old AoE farm way): run to the nearest free mob, cast the taunt round me with NO target, the pile comes, the next one... The fight starts when enough mobs are on me, no free ones are left, HP is under 50 % or no new mob came for 20 s. Then the rules work as usual on the pack">AoE packs</button>
+          </div>
+          <span id="pullFields" style="display:contents">
+            <span class="muted" style="margin-left:10px">taunt</span>
+            <span class="ico" id="pullIco">S</span>
+            <div class="pick" id="pullPick" style="width:240px"><input id="pullName" placeholder="Pull skill: name or ID…" autocomplete="off"><div class="list"></div></div>
+            <span class="muted">cast from</span><input type="number" id="pullRange" min="100" max="2000" step="50" style="width:76px" title="run up to the free mob and cast from this far (Provoke reaches 600)">
+            <span class="muted">gather</span><input type="number" id="pullSize" min="1" max="99" style="width:60px" title="this many mobs on me - stop pulling, fight"><span class="muted">mobs, then fight</span>
+            <span class="muted">swap target</span><input type="number" id="pullSwap" min="300" max="10000" step="100" style="width:72px" title="in the pack fight the target is changed this often (ms), picking the mob whose polearm swing catches the most of the pile - the splash, the stuns and the vamp walk over all of them"><span class="muted">ms</span>
+            <label class="ck" title="never stand while gathering: run at the pile, and once close while the taunt reloads - on toward the next one; the run bends a little to the side when the aggroed mobs chasing us are in the way, so it does not go through them"><input type="checkbox" id="pullMove"> pull on the move</label>
+          </span>
+        </div>
         <div class="addbar">
-          <div class="seg" id="addType"><button data-t="S" class="on">Skills</button><button data-t="I">Items</button><button data-t="A">Actions</button></div>
+          <div class="seg" id="addType"><button data-t="S" class="on">Skills</button><button data-t="I">Items</button><button data-t="A">Actions</button><button data-t="T">Attack</button><button data-t="D" title="take an own buff off, as an alt-click on its icon (e.g. the fight toggle between packs: condition «Between packs»)">Dispel</button></div>
           <div class="pick" id="addPick"><input id="addName" placeholder="Name or ID…" autocomplete="off"><div class="list"></div></div>
           <button id="addBtn" class="primary">Add</button>
           <span class="sp"></span>
           <label class="ck" title="No rule at a mob at all: the plain auto attack"><input type="checkbox" id="optAuto"> Auto attack when there is no rule</label>
           <span class="muted">Spam</span><input type="number" id="optSpam" min="30" max="1000" step="10" title="How often a skill packet goes (ms). A Repeat rule is sent this often while it reloads - it goes the moment it can"><span class="muted">ms</span>
         </div>
-        <div class="scroll" style="flex:1"><table class="rules"><thead><tr>
-          <th style="width:34px"></th><th>Skill / item / action</th><th style="width:70px">Type</th><th style="width:86px">Target</th><th>Settings</th>
-          <th style="width:88px">Priority</th><th style="width:66px" title="Repeat: its packet goes all the time while it reloads (nukes); off - only when ready (debuffs, buffs, heals)">Repeat</th><th style="width:90px">Used</th><th style="width:34px"></th>
-        </tr></thead><tbody id="rulesBody"></tbody></table>
-        <div class="empty" id="rulesEmpty" hidden>No rules yet. Pick <b>Skills</b>, type a name and press <b>Add</b>.</div></div>
+        <div class="scroll" style="flex:1" id="rulesTables">
+          <div class="rsec self">
+            <div class="rh"><b>✦ Self</b><span class="what">buffs · toggles · pots · dispels — at me / my summon</span><span class="sub">fire before the rotation, whenever their conditions hold</span><span class="cnt" id="cntSelf"></span></div>
+            <table class="rules"><thead><tr>
+              <th style="width:34px"></th><th>Skill / item / dispel</th><th style="width:76px">Type</th><th style="width:86px">Target</th><th>When</th>
+              <th style="width:88px" title="drag a row (or ▲▼) to reorder">Order</th><th style="width:66px" title="Repeat: its packet goes all the time while it reloads (nukes); off - only when ready (debuffs, buffs, heals)">Repeat</th><th style="width:90px">Used</th><th style="width:34px"></th>
+            </tr></thead><tbody id="rulesSelf"></tbody></table>
+            <div class="empty" id="emptySelf" hidden>No self rules yet — a buff, a pot or a toggle added above lands here (target «Me» / «Summon»)</div>
+          </div>
+          <div class="rsec fight">
+            <div class="rh"><b>⚔ Rotation</b><span class="what">skills · attack — at the mob / the player</span><span class="sub">top goes first; drag rows to set the priority; the plain attack fills the gaps</span><span class="cnt" id="cntFight"></span></div>
+            <table class="rules"><thead><tr>
+              <th style="width:34px"></th><th>Skill / attack / action</th><th style="width:76px">Type</th><th style="width:86px">Target</th><th>When</th>
+              <th style="width:88px" title="drag a row (or ▲▼) to reorder">Priority</th><th style="width:66px" title="Repeat: its packet goes all the time while it reloads (nukes); off - only when ready (debuffs, buffs, heals)">Repeat</th><th style="width:90px">Used</th><th style="width:34px"></th>
+            </tr></thead><tbody id="rulesFight"></tbody></table>
+            <div class="empty" id="emptyFight" hidden>No rotation rules yet — pick <b>Skills</b> above, type a name and press <b>Add</b></div>
+          </div>
+          <div class="empty" id="rulesEmpty" hidden>No rules yet. Pick <b>Skills</b>, type a name and press <b>Add</b>.</div>
+        </div>
       </div>
       <div id="editor" hidden></div>
     </section>
@@ -351,7 +402,12 @@
         </div>
         <div class="sec">
           <h4>Way back to the spot</h4>
-          <input data-k="teleport" placeholder="teleport bypass: _bbs_teleport?id=…" title="After a death (Alerts & misc: When I die = to the village and back to the spot), or started far from the map: Aden → the buffer, supplies → the gatekeeper → this teleport → the map's rail from the landing point → the spot (★, else Safe). Empty = the map's own (K teleport)" style="width:100%">
+          <input data-k="teleport" placeholder="teleport bypass: _bbs_teleport?id=…" title="After a death (Alerts & misc: When I die = to the village and back to the spot), or started far from the map: Aden → the buffer, supplies → the teleport NPC → this teleport → the map's rail from the landing point → the spot (★, else Safe). Empty = the map's own (K teleport)" style="width:100%">
+          <div class="row" style="margin-top:6px"><span class="muted">NPC ID</span><input type="number" data-k="gk_npc" style="width:92px" title="the NPC in town that gets the teleport bypass: its dialog is opened, then the bypass is sent (30848 = the Aden gatekeeper)">
+            <span class="muted">stands at</span><input data-k="gk_point" placeholder="x y z" style="width:150px; flex:1" title="where it stands - the bot walks there first (147684 25918 -2008 = next to the Aden gatekeeper)"></div>
+          <div id="hopList"></div>
+          <div class="row" style="margin-top:6px"><button id="hopAdd" class="ghost" title="one more hop after the landing: walk to its point, talk to its NPC (0 = none) and send its bypass - a PvE-zone teleporter, a second gatekeeper... The hops run in order; a hop with no bypass is just the walk">+ add a hop</button></div>
+          <label class="ck" style="margin-top:6px" title="standing where one of the extra hops' NPC is already in sight: the way back goes on right from that hop - no Aden, no earlier hops. Off = always the full way through Aden"><input type="checkbox" data-k="hop_resume"> continue from a hop in sight (no Aden)</label>
           <div class="mapstat" id="wayStat">—</div>
         </div>
         <div class="sec" style="border-bottom:0; padding-bottom:4px"><h4>Maps <span class="sp"></span><button id="mapNew" class="ghost" title="A new empty map in the editor">+ New</button><button id="mapOpenOld" class="ghost" title="Open an old map (Library\Nav), a bot zone or a run in the editor">Open…</button></h4></div>
@@ -456,7 +512,8 @@
         <div class="card">
           <h3>Champions &amp; death</h3>
           <div class="f"><label>Champion in the farm area</label><label class="ck"><input type="checkbox" data-k="champ_alert"> alert (sound, blink)</label></div>
-          <div class="f"><label>When I die</label><select data-k="death"><option value="wait">alert, wait for a resurrection</option><option value="pause">alert and pause the farm</option><option value="return">to the village and back to the spot</option></select><div class="h">back to the spot: Aden → buffer, supplies → gatekeeper → the teleport (page Map) → the map's rail from the landing point → the spot</div></div>
+          <div class="f"><label>When I die</label><select data-k="death"><option value="wait">alert, wait for a resurrection</option><option value="pause">alert and pause the farm</option><option value="return">to the village and back to the spot</option></select><div class="h">back to the spot: Aden → buffer, supplies → gatekeeper → the teleport (page Map) → the map's rail from the landing point → the spot. Standing at one of the extra hops already (its NPC in sight): the chain goes on from there, no Aden</div></div>
+          <div class="f"><label>After the revive</label><div class="row"><span class="muted">stand in town</span><input type="number" data-pair="town_wait" min="0" style="width:64px"><span class="muted">–</span><input type="number" data-pair="town_wait" min="0" style="width:64px"><span class="muted">s (random), then the way back</span></div></div>
         </div>
         <div class="card">
           <h3>Debug</h3>
@@ -512,16 +569,18 @@ const DEF = { run: '0', run_id: '', grid: '', grid_ver: '', spam_ms: 100, target
   afk: 1, afk_sit: 1, afk_every: '40 80', afk_for: '3 10',
   h_multi: 3, h_rebuff: '0 40', h_selfbuff: '500 4000', h_forget: 10, h_forget_s: '20 120',
   h_after: '250 1500 n 600 250', h_after_pct: 18, h_after_long: '1500 5500', h_aim: '120 900 n 300 150', h_gap: '40 1200 n 260 180',
-  h_run: '50 700 n 220 120', h_focus: 50, teleport: '' };
+  h_run: '50 700 n 220 120', h_focus: 50, teleport: '',
+  farm: 'solo', pull_skill: 286, pull_range: 550, pull_size: 10, pull_swap: 1200, pull_move: 0,
+  gk_npc: 30848, gk_point: '147684 25918 -2008', town_wait: '4 8', hop_resume: 1 };
 const KEYS = Object.keys(DEF);
-function defaultCfg() { return { ...DEF, rebuff_bypass: [], noalert: [], supply: [], rules: [], mobs: [] }; }
+function defaultCfg() { return { ...DEF, rebuff_bypass: [], noalert: [], supply: [], rules: [], mobs: [], hops: [] }; }
 function newRule(p) {
   return { on: true, type: 'S', id: 0, name: '', target: 'mob', dmin: 0, dmax: 900, move: true, reuse: 0, iffail: false, toggle: false, repeat: true,
     around: 0, ar: 200, aggro: false, cmp: 0, n: 3, mobReuse: 0, mobMode: 0, mobIds: [], conds: [{ k: '', v: '' }, { k: '', v: '' }, { k: '', v: '' }, { k: '', v: '' }], ...p };
 }
 function parseRule(v) {
   const f = v.split('|'), c = k => { const s = (f[k] || '').trim(), p = s.indexOf(':'); return p < 0 ? { k: s, v: '' } : { k: s.slice(0, p), v: s.slice(p + 1) }; };
-  return newRule({ on: f[0] === '1', type: ['S', 'I', 'A'].includes(f[1]) ? f[1] : 'S', id: num(f[2], 0), target: ['mob', 'self', 'pet', 'player'].includes(f[3]) ? f[3] : 'mob',
+  return newRule({ on: f[0] === '1', type: ['S', 'I', 'A', 'T', 'D'].includes(f[1]) ? f[1] : 'S', id: num(f[2], 0), target: ['mob', 'self', 'pet', 'player'].includes(f[3]) ? f[3] : 'mob',
     dmin: num(f[4], 0), dmax: num(f[5], 0), move: f[6] === '1', reuse: num(f[7], 0) / 1000, iffail: f[8] === '1', toggle: f[9] === '1', repeat: f[10] === '1',
     around: num(f[12], 0), ar: num(f[13], 200), aggro: f[14] === '1', cmp: num(f[15], 0), n: num(f[16], 3), mobReuse: num(f[17], 0) / 1000,
     mobMode: num(f[18], 0), mobIds: (f[19] || '').split(',').map(Number).filter(x => x > 0), conds: [c(20), c(21), c(22), c(23)], name: f.slice(24).join(' ').trim() });
@@ -538,6 +597,8 @@ function parseCfg(text) {
     if (k === 'rule') { const r = parseRule(v); if (r.id > 0) c.rules.push(r); }
     else if (k === 'mob') { const f = v.split('|'); const id = num(f[0], 0); if (id > 0) c.mobs.push({ id, prio: num(f[1], 3), name: (f[2] || '').trim() }); }
     else if (k === 'supply') { const f = v.split('|'); const id = num(f[0], 0); if (id > 0) c.supply.push({ id, min: num(f[1], 0), max: num(f[2], 0) }); }
+    else if (k === 'pull') { if (v === '1') c.farm = 'pack'; }   // the older key
+    else if (k === 'hop') { if (c.hops.length < 15) { const f = v.split('|'); c.hops.push({ npc: num(f[0], 0), point: (f[1] || '').trim(), bp: (f[2] || '').trim() }); } }
     else if (k === 'rebuff_bypass') c.rebuff_bypass = v.split('|').map(x => x.trim()).filter(Boolean);
     else if (k === 'noalert') c.noalert = v.split('|').map(x => x.trim()).filter(Boolean);
     else if (k in DEF) c[k] = typeof DEF[k] === 'number' ? num(v, DEF[k]) : v;
@@ -563,6 +624,7 @@ function cfgText(c) {
   c.rules.forEach((r, i) => { if (r.id > 0) L.push(ruleText(r, i)); });
   for (const m of c.mobs) L.push('mob=' + m.id + '|' + m.prio + '|' + clean(m.name));
   for (const s of c.supply) L.push('supply=' + s.id + '|' + Math.round(num(s.min, 0)) + '|' + Math.round(num(s.max, 0)));
+  for (const h of c.hops) L.push('hop=' + Math.round(num(h.npc, 0)) + '|' + clean(h.point) + '|' + clean(h.bp));
   return L.join('\r\n') + '\r\n';
 }
 
@@ -711,8 +773,8 @@ async function askSkillInfo(extra) {
 const iconUrl = id => { const s = skillInfo.get(id); return s && s.icon ? 'url(data:image/png;base64,' + s.icon + ')' : ''; };
 function icoFor(r) {
   const d = el('span', { class: 'ico' });
-  if (r.type === 'S') { const u = iconUrl(r.id); if (u) d.style.backgroundImage = u; else d.textContent = 'S'; }
-  else d.textContent = r.type === 'I' ? 'IT' : 'AC';
+  if (r.type === 'S' || r.type === 'D') { const u = iconUrl(r.id); if (u) d.style.backgroundImage = u; else d.textContent = r.type === 'D' ? 'DP' : 'S'; }
+  else d.textContent = r.type === 'I' ? 'IT' : r.type === 'T' ? 'AT' : 'AC';
   return d;
 }
 
@@ -804,7 +866,8 @@ const COND = [['', '— no condition —', ''], ['mhp<', 'My HP % below', '%'], 
   ['tmax>', 'Target max HP above', 'HP'], ['teff-', 'Target has no effect', 'ID'], ['teff+', 'Target has the effect', 'ID'],
   ['mbuf-', 'I have no buff (or ends in s)', 'ID/s'], ['mbuf+', 'I have the buff', 'ID'], ['php<', 'Summon HP % below', '%'],
   ['pet-', 'No summon (no corpse)', ''], ['pet+', 'Summon is out', ''], ['ton+', 'Target hits me / summon', ''], ['ton-', 'Target does not hit me', ''],
-  ['cmb+', 'I am in combat', ''], ['cmb-', 'I am out of combat', '']];
+  ['cmb+', 'I am in combat', ''], ['cmb-', 'I am out of combat', ''],
+  ['gath+', 'During the pull (gathering a pack)', ''], ['gath-', 'NOT during the pull', ''], ['btw+', 'Between packs (dead pack, before the next pull)', '']];
 const CONDN = Object.fromEntries(COND.map(c => [c[0], c[1]]));
 const ACTIONS = [[22, 'Summon: attack'], [21, 'Summon: follow / stop'], [23, 'Summon: stop'], [16, 'Pet: attack'], [15, 'Pet: follow / stop'], [17, 'Pet: stop']];
 const TGT = { mob: 'Mob', self: 'Me', pet: 'Summon', player: 'Player' };
@@ -820,6 +883,13 @@ function pickItems(q) {
   } else if (addType === 'I') {
     for (const k of (s && s.items) || []) { if (f && !k[1].toLowerCase().includes(f) && String(k[0]) !== f) continue; out.push({ id: k[0], name: k[1], sub: '×' + k[2] }); }
     if (byId && !out.some(x => x.id === byId)) out.push({ id: byId, name: 'Item ' + byId, sub: 'by ID' });
+  } else if (addType === 'T') {
+    out.push({ id: 1, name: 'Auto attack', sub: 'melee swings as a rotation step (vamp)' });
+  } else if (addType === 'D') {
+    for (const k of (s && s.skills) || []) { const inf = skillInfo.get(k[0]);
+      const n = k[1] || (inf && inf.name) || ('Skill ' + k[0]); if (f && !n.toLowerCase().includes(f) && String(k[0]) !== f) continue;
+      out.push({ id: k[0], name: n, sub: 'buff ' + k[0], icon: iconUrl(k[0]) }); }
+    if (byId && !out.some(x => x.id === byId)) out.push({ id: byId, name: (skillInfo.get(byId) || {}).name || 'Buff ' + byId, sub: 'by ID' });
   } else {
     for (const [id, n] of ACTIONS) { if (f && !n.toLowerCase().includes(f) && String(id) !== f) continue; out.push({ id, name: n, sub: 'action ' + id }); }
     if (byId && !out.some(x => x.id === byId)) out.push({ id: byId, name: 'Action ' + byId, sub: 'by ID' });
@@ -830,7 +900,7 @@ function pickFill() {
   const box = $('addPick').querySelector('.list'), items = pickItems($('addName').value); box.textContent = '';
   if (!items.length) { const s = ST(); box.append(el('div', { class: 'none', text: addType === 'S' && !(s && s.skills && s.skills.length) ? 'The skills come from the bot: start pve.txt on the character (or type a skill ID)' : addType === 'I' && !(s && s.items && s.items.length) ? 'The bag comes from the bot (or type an item ID)' : 'Nothing matches — type an ID' })); return; }
   for (const it of items) {
-    const ic = el('span', { class: 'ico' }); if (it.icon) ic.style.backgroundImage = it.icon; else ic.textContent = addType === 'S' ? 'S' : addType === 'I' ? 'IT' : 'AC';
+    const ic = el('span', { class: 'ico' }); if (it.icon) ic.style.backgroundImage = it.icon; else ic.textContent = addType === 'S' ? 'S' : addType === 'I' ? 'IT' : addType === 'T' ? 'AT' : addType === 'D' ? 'DP' : 'AC';
     box.append(el('div', { class: 'it', onmousedown: e => { e.preventDefault(); addSel = it; $('addName').value = it.name; $('addPick').classList.remove('open'); } }, ic, el('b', { text: it.name }), el('span', { text: it.sub })));
   }
 }
@@ -855,6 +925,8 @@ function addRule() {
       else if (inf.range > 0) r.dmax = inf.range;
     }
   } else if (addType === 'I') Object.assign(r, { target: 'self', repeat: false, dmax: 0, move: false, reuse: 1 });
+  else if (addType === 'T') Object.assign(r, { target: 'mob', dmax: 150, move: true, repeat: true, reuse: 0 });
+  else if (addType === 'D') Object.assign(r, { target: 'self', repeat: false, dmax: 0, move: false, reuse: 2 });
   else Object.assign(r, { repeat: false, reuse: 2, dmax: 0, move: false });
   cfg.rules.push(r); selRule = cfg.rules.length - 1;
   $('addName').value = ''; addSel = null;
@@ -874,30 +946,66 @@ function summary(r) {
   return c;
 }
 const mobName = id => { const m = cfg.mobs.find(x => x.id === id); if (m && m.name) return m.name; const s = ST(); const k = s && s.mobs && s.mobs.find(x => x[0] === id); return k ? k[1] : '#' + id; };
+// which section a rule lives in: 0 = the rotation (at the mob / the player), 1 = self (me / summon)
+const ruleGroup = r => (r.target === 'self' || r.target === 'pet') ? 1 : 0;
+// the array IS the priority: the self block is kept on top (its rules win whenever their conditions
+// hold - a pot, a toggle), the rotation after it. So the two sections on the screen match exactly
+// what the bot tries first
+function normRules() {
+  const sel = cfg.rules[selRule];
+  const nu = [...cfg.rules.filter(r => ruleGroup(r) === 1), ...cfg.rules.filter(r => ruleGroup(r) === 0)];
+  if (nu.some((r, i) => r !== cfg.rules[i])) { cfg.rules = nu; scheduleSave(); }
+  selRule = sel ? cfg.rules.indexOf(sel) : -1;
+}
+let dragRI = -1;
+function dropRule(from, to) {
+  if (from < 0 || from === to || !cfg.rules[from] || !cfg.rules[to]) return;
+  if (ruleGroup(cfg.rules[from]) !== ruleGroup(cfg.rules[to])) return;
+  const sel = cfg.rules[selRule];
+  const r = cfg.rules.splice(from, 1)[0];
+  cfg.rules.splice(to > from ? to - 1 : to, 0, r);
+  selRule = sel ? cfg.rules.indexOf(sel) : -1;
+  scheduleSave(); renderRules();
+}
 function renderRules() {
   bindFightOpts();
-  const tb = $('rulesBody'); tb.textContent = '';
+  normRules();
   $('rulesEmpty').hidden = cfg.rules.length > 0;
-  cfg.rules.forEach((r, i) => {
-    const tr = el('tr', { class: 'r' + (i === selRule ? ' sel' : '') + (r.on ? '' : ' off'), onclick: () => { selRule = i; renderRules(); } });
-    const on = el('input', { type: 'checkbox', title: 'On / off', onclick: e => e.stopPropagation(), onchange: e => { r.on = e.target.checked; scheduleSave(); renderRules(); } }); on.checked = r.on;
-    const rep = el('input', { type: 'checkbox', onclick: e => e.stopPropagation(), onchange: e => { r.repeat = e.target.checked; scheduleSave(); renderRules(); } }); rep.checked = r.repeat;
-    const up = el('button', { class: 'icon ghost', title: 'Higher priority', text: '▲', disabled: i === 0, onclick: e => { e.stopPropagation(); moveRule(i, -1); } });
-    const dn = el('button', { class: 'icon ghost', title: 'Lower priority', text: '▼', disabled: i === cfg.rules.length - 1, onclick: e => { e.stopPropagation(); moveRule(i, 1); } });
-    const del = el('button', { class: 'icon ghost danger', title: 'Remove', text: '✕', onclick: e => { e.stopPropagation(); if (!confirm('Remove ' + r.name + '?')) return; cfg.rules.splice(i, 1); if (selRule >= cfg.rules.length) selRule = cfg.rules.length - 1; scheduleSave(); renderRules(); renderTop(); } });
-    const sub = r.type === 'S' ? (skillInfo.get(r.id) ? 'skill ' + r.id : 'skill ' + r.id) : r.type === 'I' ? 'item ' + r.id : 'action ' + r.id;
-    tr.append(
-      el('td', null, on),
-      el('td', null, el('div', { class: 'nm' }, icoFor(r), el('b', { text: r.name || '#' + r.id }), el('small', { text: sub }))),
-      el('td', { class: 'muted', text: r.type === 'S' ? 'Skill' : r.type === 'I' ? 'Item' : 'Action' }),
-      el('td', null, el('span', { class: 'tg ' + r.target, text: TGT[r.target] })),
-      el('td', null, el('div', { class: 'chips' }, summary(r).map(([t, k]) => el('span', { class: 'chip ' + k, text: t })))),
-      el('td', null, el('span', { class: 'prio' }, up, el('b', { text: i + 1 }), dn)),
-      el('td', null, rep),
-      el('td', { class: 'uses', 'data-i': i }),
-      el('td', null, del));
-    tb.append(tr);
-  });
+  for (const S of [{ g: 1, body: 'rulesSelf', empty: 'emptySelf', cnt: 'cntSelf' }, { g: 0, body: 'rulesFight', empty: 'emptyFight', cnt: 'cntFight' }]) {
+    const tb = $(S.body); tb.textContent = '';
+    const idx = []; cfg.rules.forEach((r, i) => { if (ruleGroup(r) === S.g) idx.push(i); });
+    $(S.empty).hidden = !(cfg.rules.length && !idx.length);
+    $(S.cnt).textContent = idx.length ? idx.length + (idx.length === 1 ? ' rule' : ' rules') : '';
+    idx.forEach((i, k) => {
+      const r = cfg.rules[i];
+      const tr = el('tr', {
+        class: 'r' + (i === selRule ? ' sel' : '') + (r.on ? '' : ' off'), 'data-ri': i, draggable: 'true',
+        onclick: () => { selRule = i; renderRules(); },
+        ondragstart: e => { dragRI = i; tr.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; },
+        ondragend: () => { dragRI = -1; tr.classList.remove('dragging'); document.querySelectorAll('#rulesTables tr.drop').forEach(x => x.classList.remove('drop')); },
+        ondragover: e => { if (dragRI < 0 || dragRI === i || ruleGroup(cfg.rules[dragRI]) !== S.g) return; e.preventDefault(); tr.classList.add('drop'); },
+        ondragleave: () => tr.classList.remove('drop'),
+        ondrop: e => { e.preventDefault(); tr.classList.remove('drop'); dropRule(dragRI, i); dragRI = -1; }
+      });
+      const on = el('input', { type: 'checkbox', title: 'On / off', onclick: e => e.stopPropagation(), onchange: e => { r.on = e.target.checked; scheduleSave(); renderRules(); } }); on.checked = r.on;
+      const rep = el('input', { type: 'checkbox', onclick: e => e.stopPropagation(), onchange: e => { r.repeat = e.target.checked; scheduleSave(); renderRules(); } }); rep.checked = r.repeat;
+      const up = el('button', { class: 'icon ghost', title: 'Higher', text: '▲', disabled: k === 0, onclick: e => { e.stopPropagation(); moveRule(i, -1); } });
+      const dn = el('button', { class: 'icon ghost', title: 'Lower', text: '▼', disabled: k === idx.length - 1, onclick: e => { e.stopPropagation(); moveRule(i, 1); } });
+      const del = el('button', { class: 'icon ghost danger', title: 'Remove', text: '✕', onclick: e => { e.stopPropagation(); if (!confirm('Remove ' + r.name + '?')) return; cfg.rules.splice(i, 1); if (selRule >= cfg.rules.length) selRule = cfg.rules.length - 1; scheduleSave(); renderRules(); renderTop(); } });
+      const sub = r.type === 'S' ? 'skill ' + r.id : r.type === 'I' ? 'item ' + r.id : r.type === 'T' ? 'plain attack' : r.type === 'D' ? 'dispel buff ' + r.id : 'action ' + r.id;
+      tr.append(
+        el('td', null, on),
+        el('td', null, el('div', { class: 'nm' }, icoFor(r), el('b', { text: r.name || '#' + r.id }), el('small', { text: sub }))),
+        el('td', null, el('span', { class: 'tp ' + r.type, text: r.type === 'S' ? 'Skill' : r.type === 'I' ? 'Item' : r.type === 'T' ? 'Attack' : r.type === 'D' ? 'Dispel' : 'Action' })),
+        el('td', null, el('span', { class: 'tg ' + r.target, text: TGT[r.target] })),
+        el('td', null, el('div', { class: 'chips' }, summary(r).map(([t, k2]) => el('span', { class: 'chip ' + k2, text: t })))),
+        el('td', { title: 'drag the row (or ▲▼) to reorder' }, el('span', { class: 'prio' }, el('span', { class: 'grab', text: '⠿' }), up, el('b', { text: k + 1 }), dn)),
+        el('td', null, rep),
+        el('td', { class: 'uses', 'data-i': i }),
+        el('td', null, del));
+      tb.append(tr);
+    });
+  }
   renderRuleStats();
   renderEditor();
 }
@@ -905,16 +1013,72 @@ function renderRuleStats() {
   const s = ST(), st = (s && s.rules) || [];
   let k = 0;
   cfg.rules.forEach((r, i) => {
-    const td = document.querySelector('#rulesBody td.uses[data-i="' + i + '"]'); if (!td) return;
+    const td = document.querySelector('#rulesTables td.uses[data-i="' + i + '"]'); if (!td) return;
     const x = r.id > 0 ? st[k++] : null;
     td.textContent = x && x[0] === r.id && x[1] ? x[1] + '× · ' + (x[2] < 60 ? x[2] + ' s' : Math.round(x[2] / 60) + ' min') + ' ago' : '';
   });
 }
-function moveRule(i, d) { const j = i + d; if (j < 0 || j >= cfg.rules.length) return; const t = cfg.rules[i]; cfg.rules[i] = cfg.rules[j]; cfg.rules[j] = t; if (selRule === i) selRule = j; else if (selRule === j) selRule = i; scheduleSave(); renderRules(); }
+function moveRule(i, d) {
+  const g = ruleGroup(cfg.rules[i]);
+  let j = i + d;
+  while (j >= 0 && j < cfg.rules.length && ruleGroup(cfg.rules[j]) !== g) j += d;   // the neighbour in the same half
+  if (j < 0 || j >= cfg.rules.length) return;
+  const t = cfg.rules[i]; cfg.rules[i] = cfg.rules[j]; cfg.rules[j] = t;
+  if (selRule === i) selRule = j; else if (selRule === j) selRule = i;
+  scheduleSave(); renderRules();
+}
 function bindFightOpts() {
   const a = $('optAuto'); a.checked = !!num(cfg.auto_attack, 1); a.onchange = () => { cfg.auto_attack = a.checked ? 1 : 0; scheduleSave(); };
   const sp = $('optSpam'); if (document.activeElement !== sp) sp.value = cfg.spam_ms; sp.onchange = () => { cfg.spam_ms = Math.max(30, Math.min(1000, num(sp.value, 100))); sp.value = cfg.spam_ms; scheduleSave(); };
+  renderFarmBar();
 }
+// ===== the farm type (By priorities / AoE packs) and the pull skill picker =====
+function renderFarmBar() {
+  const mode = cfg.farm === 'pack' ? 'pack' : 'solo';
+  document.querySelectorAll('#farmMode button').forEach(b => b.classList.toggle('on', b.dataset.m === mode));
+  $('pullFields').style.display = mode === 'pack' ? 'contents' : 'none';
+  if (mode !== 'pack') return;
+  const id = Math.round(num(cfg.pull_skill, 0)), inf = skillInfo.get(id), u = iconUrl(id);
+  const ic = $('pullIco');
+  if (u) { ic.style.backgroundImage = u; ic.textContent = ''; } else { ic.style.backgroundImage = ''; ic.textContent = 'S'; }
+  ic.title = id > 0 ? 'the AoE taunt cast round me with NO target (skill ' + id + ')' : 'pick the taunt skill';
+  const pn = $('pullName'); if (document.activeElement !== pn) pn.value = id > 0 ? ((inf && inf.name) || 'Skill ' + id) + ' · ' + id : '';
+  if (id > 0) askSkillInfo([id]);
+  const pm = $('pullMove'); pm.checked = !!num(cfg.pull_move, 0); pm.onchange = () => { cfg.pull_move = pm.checked ? 1 : 0; scheduleSave(); };
+  for (const [eid, k, lo, hi] of [['pullRange', 'pull_range', 100, 2000], ['pullSize', 'pull_size', 1, 99], ['pullSwap', 'pull_swap', 300, 10000]]) {
+    const i = $(eid); if (document.activeElement !== i) i.value = num(cfg[k], DEF[k]);
+    i.onchange = () => { cfg[k] = Math.max(lo, Math.min(hi, num(i.value, DEF[k]))); i.value = cfg[k]; scheduleSave(); };
+  }
+}
+document.querySelectorAll('#farmMode button').forEach(b => b.onclick = () => {
+  cfg.farm = b.dataset.m; scheduleSave(); renderFarmBar();
+  if (cfg.farm === 'pack' && !num(cfg.pull_skill, 0)) toast('Pick the taunt skill the pack is gathered with');
+});
+function pullPickFill() {
+  const box = $('pullPick').querySelector('.list'), q = $('pullName').value.trim().toLowerCase(), byId = /^\d+$/.test(q) ? +q : 0, s = ST(), out = [];
+  for (const k of (s && s.skills) || []) {
+    if (k[3]) continue;
+    const inf = skillInfo.get(k[0]), n = k[1] || (inf && inf.name) || ('Skill ' + k[0]);
+    if (q && !n.toLowerCase().includes(q) && String(k[0]) !== q) continue;
+    out.push({ id: k[0], name: n, sub: inf && inf.range === -2 ? 'round me · ' + k[0] : 'skill ' + k[0], icon: iconUrl(k[0]) });
+  }
+  if (byId && !out.some(x => x.id === byId)) out.push({ id: byId, name: (skillInfo.get(byId) || {}).name || 'Skill ' + byId, sub: 'by ID', icon: iconUrl(byId) });
+  box.textContent = '';
+  if (!out.length) { box.append(el('div', { class: 'none', text: 'The skills come from the bot: start pve.txt on the character (or type a skill ID)' })); return; }
+  for (const it of out.slice(0, 100)) {
+    const ic = el('span', { class: 'ico' }); if (it.icon) ic.style.backgroundImage = it.icon; else ic.textContent = 'S';
+    box.append(el('div', { class: 'it', onmousedown: e => { e.preventDefault(); cfg.pull_skill = it.id; $('pullPick').classList.remove('open'); scheduleSave(); renderFarmBar(); } }, ic, el('b', { text: it.name }), el('span', { text: it.sub })));
+  }
+}
+$('pullName').onfocus = () => { $('pullName').select(); $('pullPick').classList.add('open'); pullPickFill(); };
+$('pullName').oninput = () => { $('pullPick').classList.add('open'); pullPickFill(); };
+$('pullName').onblur = () => setTimeout(() => { $('pullPick').classList.remove('open'); renderFarmBar(); }, 120);
+$('pullName').onkeydown = e => {
+  if (e.key !== 'Enter') return;
+  const q = $('pullName').value.trim();
+  if (/^\d+$/.test(q)) { cfg.pull_skill = +q; scheduleSave(); }
+  $('pullPick').classList.remove('open'); $('pullName').blur(); renderFarmBar();
+};
 // the editor of the selected rule (as the lower half of the bot's Fight settings)
 function renderEditor() {
   const ed = $('editor'), r = cfg.rules[selRule];
@@ -924,13 +1088,14 @@ function renderEditor() {
   const numIn = (k, a) => { const i = el('input', { type: 'number', ...a }); i.value = r[k]; i.oninput = () => { r[k] = num(i.value, 0); ch(); }; return i; };
   const ck = (k, t, title) => { const i = el('input', { type: 'checkbox' }); i.checked = !!r[k]; i.onchange = () => { r[k] = i.checked; ch(); }; return el('label', { class: 'ck', title }, i, t); };
   const radio = (name, val, cur, t, set) => { const i = el('input', { type: 'radio', name }); i.checked = cur === val; i.onchange = () => { set(val); ch(); renderEditor(); }; return el('label', { class: 'ck' }, i, t); };
-  ed.append(el('div', { class: 'head' }, icoFor(r), el('b', { text: r.name || '#' + r.id }), el('span', { class: 'muted', text: (r.type === 'S' ? 'skill ' : r.type === 'I' ? 'item ' : 'action ') + r.id + ' · priority ' + (selRule + 1) }),
+  let gpos = 0; for (let j = 0; j <= selRule; j++) if (ruleGroup(cfg.rules[j]) === ruleGroup(r)) gpos++;
+  ed.append(el('div', { class: 'head' }, icoFor(r), el('b', { text: r.name || '#' + r.id }), el('span', { class: 'muted', text: (r.type === 'T' ? 'plain attack' : (r.type === 'S' ? 'skill ' : r.type === 'I' ? 'item ' : r.type === 'D' ? 'dispel buff ' : 'action ') + r.id) + (ruleGroup(r) ? ' · self #' : ' · rotation #') + gpos }),
     el('span', { class: 'sp' }), el('button', { class: 'ghost', text: 'Duplicate', onclick: () => { cfg.rules.splice(selRule + 1, 0, JSON.parse(JSON.stringify(r))); selRule++; scheduleSave(); renderRules(); } }),
     el('button', { class: 'ghost', text: 'Close', onclick: () => { selRule = -1; renderRules(); } })));
   const targeted = r.target === 'mob' || r.target === 'player';
   const fTarget = el('fieldset', null, el('legend', { text: 'Target' }),
-    el('div', { class: 'row' }, radio('tg', 'mob', r.target, 'Mob', v => r.target = v), radio('tg', 'self', r.target, 'Me', v => r.target = v),
-      radio('tg', 'pet', r.target, 'Summon', v => r.target = v), radio('tg', 'player', r.target, 'Player', v => r.target = v)),
+    el('div', { class: 'row' }, radio('tg', 'mob', r.target, 'Mob', v => { r.target = v; renderRules(); }), radio('tg', 'self', r.target, 'Me', v => { r.target = v; renderRules(); }),
+      radio('tg', 'pet', r.target, 'Summon', v => { r.target = v; renderRules(); }), radio('tg', 'player', r.target, 'Player', v => { r.target = v; renderRules(); })),
     el('div', { class: 'hint', text: r.target === 'player' ? 'the player who hits me (PvP answer, Alerts page)' : r.target === 'pet' ? 'cast at my summon (heals, buffs)' : r.target === 'self' ? 'buffs, heals, potions: at any time, no target needed' : 'the mob I fight' }),
     el('div', { class: 'lbl', text: 'Skill distance', style: targeted ? '' : 'opacity:.4' }),
     el('div', { class: 'row', style: targeted ? '' : 'opacity:.4; pointer-events:none' }, numIn('dmin', { min: 0, step: 50 }), el('span', { class: 'muted', text: '–' }), numIn('dmax', { min: 0, step: 50 }), ck('move', 'Run closer', 'farther than max: run closer (round the walls of the map), then cast')),
@@ -971,7 +1136,7 @@ function renderEditor() {
 }
 // one row's chips / classes again without rebuilding the editor (typing keeps the focus)
 function renderRulesRowOnly() {
-  const tr = $('rulesBody').children[selRule], r = cfg.rules[selRule]; if (!tr || !r) return;
+  const tr = document.querySelector('#rulesTables tr[data-ri="' + selRule + '"]'), r = cfg.rules[selRule]; if (!tr || !r) return;
   tr.className = 'r sel' + (r.on ? '' : ' off');
   tr.children[3].firstChild.className = 'tg ' + r.target; tr.children[3].firstChild.textContent = TGT[r.target];
   const chips = tr.children[4].firstChild; chips.textContent = ''; for (const [t, k] of summary(r)) chips.append(el('span', { class: 'chip ' + k, text: t }));
@@ -1084,9 +1249,30 @@ function renderMapBar() {
 function useMap(name) { cfg.grid = name; cfg.grid_ver = String(Date.now()); scheduleSave(); renderMapSide(); renderTop(); toast(name ? charLabel(cur) + ' farms on ' + name : 'No map: farming in a circle round the start'); }
 const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const ago = ms => { const s = (Date.now() - ms) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
+// the extra hops of the way back (hop= lines): NPC, its point, its bypass per row
+function renderHops() {
+  const box = $('hopList');
+  if (document.activeElement && box.contains(document.activeElement)) return;   // typing in a row
+  box.textContent = '';
+  cfg.hops.forEach((h, i) => {
+    const npc = el('input', { type: 'number', style: 'width:92px', title: 'the NPC of hop ' + (i + 2) + ' (0 = no NPC: the bypass goes straight to the server)' }); npc.value = h.npc;
+    npc.onchange = () => { h.npc = Math.max(0, Math.round(num(npc.value, 0))); scheduleSave(); };
+    const pt = el('input', { placeholder: 'x y z (empty = here)', style: 'width:140px', title: 'walk here first; empty = the NPC must already be in sight' }); pt.value = h.point;
+    pt.onchange = () => { h.point = pt.value.trim(); scheduleSave(); };
+    const bp = el('input', { placeholder: 'bypass (empty = just the walk)', style: 'flex:1; min-width:120px', title: 'sent in that NPC\'s dialog (catch it with the sniffer); empty = this hop only walks' }); bp.value = h.bp;
+    bp.onchange = () => { h.bp = bp.value.trim(); scheduleSave(); };
+    box.append(el('div', { class: 'row', style: 'margin-top:6px' }, el('span', { class: 'muted', text: 'then' }), npc, pt, bp,
+      el('button', { class: 'icon ghost danger', text: '✕', title: 'Remove this hop', onclick: () => { cfg.hops.splice(i, 1); scheduleSave(); renderHops(); } })));
+  });
+}
+$('hopAdd').onclick = () => {
+  if (cfg.hops.length >= 15) { toast('Up to 15 extra hops'); return; }
+  cfg.hops.push({ npc: 0, point: '', bp: '' }); scheduleSave(); renderHops();
+};
 function renderMapSide() {
   if (page !== 'map') return;
   loadMaps();
+  renderHops();
   const sel = $('gridSel'); sel.textContent = '';
   sel.append(el('option', { value: '', text: '— no map: a circle round the start —' }));
   for (const m of maps.own) sel.append(el('option', { value: m.name, text: m.name }));

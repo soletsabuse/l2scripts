@@ -62,5 +62,23 @@ begin
   // NPCs that are not mobs: never pulled / hit / counted
   AddIgnoreName('Extractor');
 
+  // ===== death -> town -> back to the spot =====
+  // died -> wait 3..7 sec (random) -> "To Village" -> teleport -> run the points below.
+  // Remove this line to get the old behaviour (lie and wait for a resurrection)
+  SetTownRevive(3, 7);
+
+  // teleport town -> spot: the gatekeeper bypass, catch yours with bypass_sniffer.txt
+  // SetReturnTeleport('_bbs_teleport?id=NN&fromtown=N');
+
+  // after the teleport landing: run over these points (any number, x, y, z), the last one on the spot
+  // AddReturnPoint(x1, y1, z1);
+  // AddReturnPoint(x2, y2, z2);
+
+  // ===== PvE zone instead of the spot teleport =====
+  // SetPveTeleport set = it is used INSTEAD of SetReturnTeleport: walk to the NPC (SetPveNpcPoint),
+  // talk to her (target + dialog) and send the bypass from her dialog (bypass_sniffer.txt again)
+  // SetPveTeleport(NPC_ID, 'bypass_from_her_dialog');
+  // SetPveNpcPoint(x, y, z);           // where she stands; no line = she must already be in sight
+
   RunFarm();
 end.

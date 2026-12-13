@@ -1,4 +1,4 @@
-uses SysUtils;
+uses SysUtils, Classes;
 
 // =============================================================================
 // NeuroFarm recorder: records how YOU play - the spot, the way there, the waiting - for the farm model to learn it.
@@ -145,10 +145,24 @@ begin
   end;
 end;
 
-// the server's packets: what others say (CreatureSay: oid, type, the name, -1, the text - the text is not kept)
+// the server's packets: what others say (CreatureSay: oid, type, the name, -1, the text - the text is not kept); the
+// system message 181 "Cannot see target." (62: its id first) - into the same queue as oid -1 (what you do then is learnt)
 procedure OnPacket(ID1, ID2: Cardinal; Data: Pointer; Size: Word);
 var n, s, Off, Code: integer;
 begin
+  if (ID1 = $62) and (Size >= 2) then begin
+    Code := RdByte(Data, 0) + RdByte(Data, 1) * 256;
+    if Code <> 181 then exit;
+    n := (ChHead + 1) mod 64;
+    if n = ChTail then exit;
+    s := ChHead;
+    ChT[s] := GetTickCount;
+    ChA[s] := -1;
+    ChB[s] := Code;
+    ChTn[s] := 0;
+    ChHead := n;
+    exit;
+  end;
   if (ID1 <> $4A) or (Size < 10) then exit;
   n := (ChHead + 1) mod 64;
   if n = ChTail then exit;                           // full: a chat line lost (rare)
@@ -482,7 +496,8 @@ begin
   end;
   while ChTail <> ChHead do begin                    // what others said (the sender, the type; not the text)
     i := ChTail;
-    Ev := '{"k": "chat", "oid": ' + I2S(ChA[i]) + ', "type": ' + I2S(ChB[i]) + ', "mine": ' + B01(ChA[i] = MyOIDNow) +
+    if ChA[i] = -1 then Ev := '{"k": "sysmsg", "id": ' + I2S(ChB[i]) + '}'
+    else Ev := '{"k": "chat", "oid": ' + I2S(ChA[i]) + ', "type": ' + I2S(ChB[i]) + ', "mine": ' + B01(ChA[i] = MyOIDNow) +
       ', "name": ' + ChName(i) + '}';
     WriteLine(Ev, ChT[i]);
     ChTail := (ChTail + 1) mod 64;
@@ -529,6 +544,7 @@ begin
   RefreshMe();
   BasePath := Script.Path + DATA_DIR + CharTag + '_' + FormatDateTime('yymmdd_hhnnss', Now);
   T0 := GetTickCount;
+  Engine.SendActID(2);                               // the packet hooks on: the client's packets (your actions) too
   Engine.Msg('[NeuroRec]', 'recording ' + CharTag + ' to ' + BasePath + '_N.jsonl - play by hand; stop the script to end', 0);
   SnapAt := 0;
   FlushAt := GetTickCount;
@@ -548,6 +564,8 @@ begin
       SayAt := GetTickCount;
       Engine.Msg('[NeuroRec]', IntToStr(Events) + ' actions, ' + IntToStr(Lines) + ' lines, ' + IntToStr((GetTickCount - T0) div 60000) +
         ' min' + Pick(EvLost > 0, ', lost ' + IntToStr(EvLost), ''), 0);
+      if Events = 0 then
+        Engine.Msg('[NeuroRec]', 'no action of yours seen yet (no client packet): stop the script and tell me', 255);
     end;
   end;
 end.

@@ -23,6 +23,7 @@ const
   MAX_RULES         = 64;
   MAX_MOBP          = 128;
   MAX_SUP           = 16;
+  MAX_HOPS          = 15;        // extra hops of the way back after the first (hop= lines)
   MAX_SPOTS         = 64;
   MAX_KINDS         = 48;
 
@@ -33,6 +34,8 @@ const
   RT_SKILL          = 0;
   RT_ITEM           = 1;
   RT_ACTION         = 2;
+  RT_ATTACK         = 3;         // plain auto attack as a rule of the rotation (type T; vamp hits between skills)
+  RT_DISPEL         = 4;         // take an own buff off, as an alt-click on its icon (type D; ID = the buff)
   MODE_NONE         = 0;         // no target: rules at us / the summon only
   MODE_MOB          = 1;
   // human distributions (page Human): their slots
@@ -74,6 +77,26 @@ const
   CD_TON_NO         = 17;        // ton-
   CD_CMB_YES        = 18;        // cmb+   we are in combat
   CD_CMB_NO         = 19;        // cmb-
+  CD_GATH_YES       = 20;        // gath+  during the pull (gathering the pack)
+  CD_GATH_NO        = 21;        // gath-  NOT during the pull
+  CD_BTW_YES        = 22;        // btw+   between packs: the pack is dead, before the next pull
+
+  // pull (gather a pack, then fight - as the old wl_farm scripts)
+  PULL_MIN_HP       = 50;        // our HP % under this with mobs on us -> stop gathering, fight
+  PULL_NOGAIN_MS    = 20000;     // no new mob on us this long -> fight what we have
+  PULL_AGGRO_MS     = 1500;      // after the taunt: the pile gets this long to come before the next step
+  PULL_TRIES        = 2;         // the taunt cast this many times at one mob and it still free -> left for a while
+  // pull on the move (pull_move=1)
+  PULL_BEND_R       = 400;       // the aggroed mobs this close to us bend our run
+  PULL_BEND_FWD     = 350;       // the bent waypoint: this far ahead ...
+  PULL_BEND_OFF     = 260;       // ... and this far to the side away from the chasers
+  PULL_NEXT_FRAC    = 66;        // this % of pull_range from the pile while the taunt reloads: run on to the next one
+  PULL_STUCK_MS     = 5000;      // pull on the move: not moving this long = stuck, the mob is left for a while
+
+  // the pack fight (farm=pack, the pack is on us)
+  PACK_MELEE        = 250;       // only the pile this close is fought: no chasing single mobs round the field
+  PACK_SPLASH       = 160;       // mobs this close to a candidate count as caught by the polearm swing through it
+  PACK_COME_MS      = 5000;      // mobs on us but none in melee: stand and let them run in this long, then go to them
 
   RETARGET_MS       = 1000;      // the same target set again this often (a mob can knock it off)
   CONFIRM_MS        = 1500;      // a sent skill (not a repeat one) has its reuse start within this, else it did not go
@@ -165,6 +188,20 @@ var
   CfHMulti, CfHRebuff, CfHBufMin, CfHBufMax, CfHForget, CfHForgetMin, CfHForgetMax: integer;
   CfHAfterLong: integer;                   // human: % of the kills followed by the longer look (h_after_long)
   CfTeleport: string;                       // the teleport bypass to the spot ('' = the map's K teleport)
+  // the farm type (page Fight): 'solo' = the usual one-target farm by the rules; 'pack' = gather a pack
+  // with an AoE taunt first, fight only when it is big enough. New specialised types go here later
+  CfFarm: string;
+  CfPullSkill, CfPullRange, CfPullSize, CfPullSwap: integer;
+  CfPullMove: boolean;                      // pull on the move: never stand while gathering, bend round the chasers
+  // the way back: which NPC in town gets the teleport bypass and where it stands (default: the Aden GK)
+  CfGkNpc, CfGkX, CfGkY, CfGkZ: integer;
+  CfTownWaitMin, CfTownWaitMax: integer;    // up in town after a death: stand this many seconds (random in between)
+  CfHopResume: boolean;                     // a hop's NPC in sight -> the way back goes on from there, no Aden (default on)
+  // extra hops after the first teleport (hop=npc|x y z|bypass): walk to the point (if set), talk to
+  // the NPC (if set) and send the bypass; no bypass = the walk alone. Any number up to MAX_HOPS
+  HopN: integer;
+  HopNpc, HopX, HopY, HopZ: array[0..14] of integer;
+  HopBp: array[0..14] of string;
   // human distributions: min, max; normal (mean, sigma) cut to min..max, else uniform
   DsMin, DsMax, DsMean, DsSig: array[0..15] of integer;
   DsNorm: array[0..15] of boolean;
@@ -280,6 +317,15 @@ var
   RunAt: cardinal;                          // a new run: its first click not before this
   CastSince: cardinal;                      // User.Cast says we cast since (0 = not)
   CastBroken: boolean;                      // User.Cast said "casting" too long: not used this run
+
+  // ---------- pull (gathering a pack) ----------
+  PullGather: boolean;                      // gathering now (no fight): true until the pack is big enough
+  PullPrev, PullOID, PullTries: integer;
+  PullGainAt, PullCastAt: cardinal;
+  PullWarned: boolean;                      // "no such skill" said once
+  PackSwapAt: cardinal;                     // pack fight: when the target was last changed (the swing rotation)
+  PackComeSince: cardinal;                  // pack fight: standing and letting the pile run in since (0 = not)
+  BetweenPacks: boolean;                    // the btw+ moment: the pack is dead, the next pull not started yet
 
   // ---------- roam (no target) ----------
   RoamOn: boolean;
@@ -649,6 +695,27 @@ begin
   DsPace[DS_GAP] := true;
   DsPace[DS_RUN] := true;
   CfTeleport := '';
+  CfFarm := 'solo';
+  CfPullSkill := 0;
+  CfPullRange := 550;
+  CfPullSize := 10;
+  CfPullSwap := 1200;
+  CfPullMove := false;
+  BetweenPacks := false;
+  CfGkNpc := GK_ID;
+  CfGkX := GK_X;
+  CfGkY := GK_Y;
+  CfGkZ := GK_Z;
+  CfTownWaitMin := 4;
+  CfTownWaitMax := 8;
+  CfHopResume := true;
+  HopN := 0;
+  PullGather := false;
+  PullPrev := 0;
+  PullOID := 0;
+  PullTries := 0;
+  PackSwapAt := 0;
+  PackComeSince := 0;
   DsSet(DS_PIECE, 350, 800);
   DsSet(DS_STOP, 120, 300);
   DsSet(DS_RANGE, 100, 120);
@@ -719,7 +786,10 @@ begin
   else if K = 'ton+' then result := CD_TON_YES
   else if K = 'ton-' then result := CD_TON_NO
   else if K = 'cmb+' then result := CD_CMB_YES
-  else if K = 'cmb-' then result := CD_CMB_NO;
+  else if K = 'cmb-' then result := CD_CMB_NO
+  else if K = 'gath+' then result := CD_GATH_YES
+  else if K = 'gath-' then result := CD_GATH_NO
+  else if K = 'btw+' then result := CD_BTW_YES;
 end;
 
 // one condition "kind:value" (value "ID/s" for mbuf-) into slot k
@@ -760,16 +830,19 @@ begin
     exit;
   end;
   r := RuN;
+  T := UpperCase(Trim(Fld(S, 1, '|')));
+  if T = 'I' then RuType[r] := RT_ITEM
+  else if T = 'A' then RuType[r] := RT_ACTION
+  else if T = 'T' then RuType[r] := RT_ATTACK
+  else if T = 'D' then RuType[r] := RT_DISPEL
+  else RuType[r] := RT_SKILL;
   RuID[r] := FInt(S, 2, '|', 0);
+  if (RuID[r] <= 0) and (RuType[r] = RT_ATTACK) then RuID[r] := 1;   // the attack needs no real ID
   if RuID[r] <= 0 then begin
     AddErr('a rule with no ID: left out');
     exit;
   end;
   RuOn[r] := Trim(Fld(S, 0, '|')) = '1';
-  T := UpperCase(Trim(Fld(S, 1, '|')));
-  if T = 'I' then RuType[r] := RT_ITEM
-  else if T = 'A' then RuType[r] := RT_ACTION
-  else RuType[r] := RT_SKILL;
   T := LowerCase(Trim(Fld(S, 3, '|')));
   if T = 'self' then RuTgt[r] := TG_SELF
   else if T = 'pet' then RuTgt[r] := TG_PET
@@ -970,6 +1043,39 @@ begin
       CfHForgetMax := DsMax[DS_FORGET];
     end
     else if K = 'teleport' then CfTeleport := V
+    else if K = 'farm' then begin
+      CfFarm := LowerCase(V);
+      if (CfFarm <> 'solo') and (CfFarm <> 'pack') then CfFarm := 'solo';
+    end
+    else if K = 'pull' then begin                      // the older key: pull=1 = the pack farm
+      if V = '1' then CfFarm := 'pack';
+    end
+    else if K = 'pull_skill' then CfPullSkill := Clamp(StrToIntDef(V, 0), 0, 99999)
+    else if K = 'pull_range' then CfPullRange := Clamp(StrToIntDef(V, 550), 100, 2000)
+    else if K = 'pull_size' then CfPullSize := Clamp(StrToIntDef(V, 10), 1, 99)
+    else if K = 'pull_swap' then CfPullSwap := Clamp(StrToIntDef(V, 1200), 300, 10000)
+    else if K = 'pull_move' then CfPullMove := V = '1'
+    else if K = 'gk_npc' then CfGkNpc := Clamp(StrToIntDef(V, GK_ID), 1, 99999999)
+    else if K = 'gk_point' then begin                  // "x y z" where that NPC stands
+      CfGkX := FInt(V, 0, ' ', GK_X);
+      CfGkY := FInt(V, 1, ' ', GK_Y);
+      CfGkZ := FInt(V, 2, ' ', GK_Z);
+    end
+    else if K = 'hop_resume' then CfHopResume := V <> '0'
+    else if K = 'town_wait' then begin                 // "min max" seconds in town after the revive
+      CfTownWaitMin := Clamp(FInt(V, 0, ' ', 4), 0, 3600);
+      CfTownWaitMax := Clamp(FInt(V, 1, ' ', CfTownWaitMin), CfTownWaitMin, 3600);
+    end
+    else if K = 'hop' then begin                       // hop=npc|x y z|bypass, after the first teleport
+      if HopN < MAX_HOPS then begin
+        HopNpc[HopN] := FInt(V, 0, '|', 0);
+        HopX[HopN] := FInt(Trim(Fld(V, 1, '|')), 0, ' ', 0);
+        HopY[HopN] := FInt(Trim(Fld(V, 1, '|')), 1, ' ', 0);
+        HopZ[HopN] := FInt(Trim(Fld(V, 1, '|')), 2, ' ', 0);
+        HopBp[HopN] := Trim(Fld(V, 2, '|'));
+        Inc(HopN);
+      end;
+    end
     else if K = 'afk_sit' then CfAfkSit := V = '1'
     else if K = 'afk_every' then begin                 // "min max [n mean sigma]" minutes of farming
       ParseDist(DS_AFKEVERY, V, 40, 80, 1, 1440, false);
@@ -2361,6 +2467,9 @@ begin
     CD_TON_NO: result := (OID = 0) or (not TgtOnUs(OID));
     CD_CMB_YES: result := User.InCombat;
     CD_CMB_NO: result := not User.InCombat;
+    CD_GATH_YES: result := PullGather;
+    CD_GATH_NO: result := not PullGather;
+    CD_BTW_YES: result := BetweenPacks;
   end;
 end;
 
@@ -2403,6 +2512,7 @@ begin
     if DebAge(r, OID) < cardinal(RuMobReuse[r]) then exit;
   if not RuleKnown(r) then exit;
   if RuToggle[r] and BuffOn(RuID[r]) then exit;          // a toggle that is on already
+  if (RuType[r] = RT_DISPEL) and (not BuffOn(RuID[r])) then exit;   // nothing to take off
   if RuArMode[r] > 0 then begin
     N := AroundCount(RuArMode[r], RuArR[r], RuArAggro[r], OID);
     if RuArCmp[r] = 0 then begin
@@ -2592,7 +2702,8 @@ begin
 end;
 
 procedure Fire(r, OID: integer);
-var POID: integer;
+var POID, i: integer;
+  Nm: string;
 begin
   LastRule := r;
   LastRuleAt := GetTickCount;
@@ -2609,6 +2720,29 @@ begin
     Inc(RuCasts[r]);
     if (RuMobReuse[r] > 0) and (OID <> 0) then MarkDeb(r, OID);
     Dbg('[Rule]', 'action ' + RuName[r]);
+    exit;
+  end;
+  if RuType[r] = RT_DISPEL then begin        // an own buff off, as an alt-click on its icon
+    Nm := '';
+    for i := 0 to User.Buffs.Count - 1 do
+      if User.Buffs.Items(i).ID = RuID[r] then begin
+        Nm := User.Buffs.Items(i).Name;
+        break;
+      end;
+    if Nm <> '' then begin
+      if not Engine.Dispel(Nm) then Dbg('[Rule]', 'dispel refused for ' + Nm);
+    end;
+    RuLast[r] := GetTickCount;
+    Inc(RuCasts[r]);
+    Dbg('[Rule]', 'dispel ' + RuName[r]);
+    exit;
+  end;
+  if RuType[r] = RT_ATTACK then begin        // the plain attack as a rotation step (vamp hits)
+    Engine.Attack(300);
+    RuLast[r] := GetTickCount;
+    Inc(RuCasts[r]);
+    if (RuMobReuse[r] > 0) and (OID <> 0) then MarkDeb(r, OID);
+    if (OID <> 0) and (OID = FightOID) then FightHit := true;
     exit;
   end;
   if (RuTgt[r] = TG_PET) and HaveSummon() then begin
@@ -2786,6 +2920,26 @@ begin
   end;
 end;
 
+// the hand keeps swinging while a human pause holds the next skill back (a player holds the attack
+// down and presses skills between the swings): the plain-attack rule (type T) hits the target when
+// it is on, its conditions hold and the target is within its reach. True = swung
+function FillerAttack(OID: integer): boolean;
+var o, r, D: integer;
+begin
+  result := false;
+  D := TgtDist(OID);
+  for o := 0 to RuN - 1 do begin
+    r := RuOrd[o];
+    if RuType[r] <> RT_ATTACK then continue;
+    if not RuleOk(r, OID, MODE_MOB) then continue;
+    if (RuDMax[r] > 0) and (D > RuDMax[r] + 60) then continue;   // out of reach: the run is not ours to start
+    Engine.Attack(300);
+    if OID = FightOID then FightHit := true;
+    result := true;
+    exit;
+  end;
+end;
+
 procedure FightTick(OID: integer);
 var r, W: integer;
 begin
@@ -2812,10 +2966,13 @@ begin
     if CantSeeDist < 60 then CantSeeDist := 60;
     Dbg('[Target]', 'Can''t see ' + TgtName(OID) + ' - closer than ' + IntToStr(CantSeeDist));
   end;
-  // human: a moment after the click (h_aim); no press while our cast goes on; the next skill a drawn while after it (h_gap)
+  // human: a moment after the click (h_aim); no press while our cast goes on; the next skill a drawn
+  // while after it (h_gap). The SKILLS wait those moments out - the plain attack does not: it keeps
+  // swinging through them (FillerAttack), as a player who holds the attack and presses skills between
   if CfHuman then begin
     if GetTickCount < AimAt then begin
-      What := 'about to hit ' + TgtName(OID);
+      if FillerAttack(OID) then What := 'attack -> ' + TgtName(OID)
+      else What := 'about to hit ' + TgtName(OID);
       LastActAt := GetTickCount;
       exit;
     end;
@@ -2825,7 +2982,8 @@ begin
       exit;
     end;
     if GetTickCount < NextPressAt then begin
-      What := 'the next skill -> ' + TgtName(OID);
+      if FillerAttack(OID) then What := 'attack -> ' + TgtName(OID)
+      else What := 'the next skill -> ' + TgtName(OID);
       LastActAt := GetTickCount;
       exit;
     end;
@@ -3431,45 +3589,104 @@ begin
   end;
 end;
 
-// the Aden gatekeeper's dialog, then the teleport bypass (as the old farm scripts); true = we really moved away
-function TeleportToSpot(): boolean;
-var i, NpcOID, Tries: integer;
-  Bp: string;
+// the hops of the way back: hop 0 is the old pair (the town NPC gk_npc at gk_point + the teleport
+// bypass / the map's K teleport), hops 1.. are the hop= lines (a PvE-zone teleporter at the landing,
+// a second gatekeeper - any number)
+function HopCount(): integer;
+begin
+  result := 1 + HopN;
+end;
+
+procedure HopGet(k: integer; var Npc, X, Y, Z: integer; var Bp: string);
+begin
+  if k = 0 then begin
+    Npc := CfGkNpc;
+    X := CfGkX;
+    Y := CfGkY;
+    Z := CfGkZ;
+    Bp := TeleportBp();
+  end else begin
+    Npc := HopNpc[k - 1];
+    X := HopX[k - 1];
+    Y := HopY[k - 1];
+    Z := HopZ[k - 1];
+    Bp := HopBp[k - 1];
+  end;
+end;
+
+// a live NPC with this template ID is in sight
+function NpcInSight(ID: integer): boolean;
+var i: integer;
 begin
   result := false;
-  Bp := TeleportBp();
-  NpcOID := 0;
+  if ID <= 0 then exit;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
-    if NpcList(i).ID = GK_ID then begin
-      NpcOID := NpcList(i).OID;
-      break;
+    if (NpcList(i).ID = ID) and (not NpcList(i).Dead) then begin
+      result := true;
+      exit;
     end;
   end;
-  if NpcOID = 0 then begin
-    Say('[Return]', 'The Aden gatekeeper is not near', 128);
+end;
+
+// one hop: walk to its point (if set), open the NPC's dialog (if an NPC is set) and send the bypass;
+// no bypass = the walk alone. true = done (the bypass really moved us away from where we stood)
+function DoHop(k: integer): boolean;
+var i, Npc, HX, HY, HZ, NpcOID, Tries, FX, FY: integer;
+  Bp, Lb: string;
+begin
+  result := false;
+  Npc := 0; HX := 0; HY := 0; HZ := 0; Bp := '';
+  HopGet(k, Npc, HX, HY, HZ, Bp);
+  Lb := 'hop ' + IntToStr(k + 1) + '/' + IntToStr(HopCount());
+  if (HX <> 0) or (HY <> 0) then begin
+    if not RunTo(HX, HY, HZ, 150, false, 120000, Lb + ': to its point') then
+      if not KeepOn() then exit;
+  end;
+  if Bp = '' then begin
+    result := true;                    // a walk-only hop
     exit;
   end;
   for Tries := 1 to 3 do begin
     if not KeepOn() then exit;
-    What := 'the teleport to the spot (try ' + IntToStr(Tries) + ')';
-    Engine.SetTarget(NpcOID);
-    Delay(RandIn(600, 1200));
-    if Engine.DlgOpen(GK_ID) then begin
-      Delay(RandIn(1200, 2000));
-      Engine.DlgSel(0);
-      Delay(RandIn(1500, 2500));
-      Engine.BypassToServer(Bp);
-      Delay(1500);
-      Engine.ConfirmDialog(true);
-      Delay(4000);
-      if Dist2D(GK_X, GK_Y) > 3000 then begin
-        Say('[Return]', 'Teleported', 128);
-        result := true;
-        exit;
+    What := Lb + ': the teleport (try ' + IntToStr(Tries) + ')';
+    FX := User.X;
+    FY := User.Y;
+    if Npc > 0 then begin
+      NpcOID := 0;
+      for i := 0 to NpcList.Count - 1 do begin
+        if i >= NpcList.Count then break;
+        if NpcList(i).ID = Npc then begin
+          NpcOID := NpcList(i).OID;
+          break;
+        end;
       end;
+      if NpcOID = 0 then begin
+        Say('[Return]', Lb + ': the NPC ' + IntToStr(Npc) + ' is not near (page Map: Way back)', 128);
+        Delay(2000);
+        continue;
+      end;
+      Engine.SetTarget(NpcOID);
+      Delay(RandIn(600, 1200));
+      if not Engine.DlgOpen(Npc) then begin
+        Say('[Return]', Lb + ': could not open its dialog', 128);
+        Delay(2000);
+        continue;
+      end;
+      Delay(RandIn(1200, 2000));
+      Engine.DlgSel(0);                // as the old scripts: the dialog's first page
+      Delay(RandIn(1500, 2500));
     end;
-    Say('[Return]', 'The teleport try ' + IntToStr(Tries) + ' failed', 128);
+    Engine.BypassToServer(Bp);
+    Delay(1500);
+    Engine.ConfirmDialog(true);
+    Delay(4000);
+    if Dist2D(FX, FY) > 600 then begin
+      Say('[Return]', Lb + ': teleported', 128);
+      result := true;
+      exit;
+    end;
+    Say('[Return]', Lb + ': try ' + IntToStr(Tries) + ' failed', 128);
     Delay(2000);
   end;
 end;
@@ -3490,41 +3707,59 @@ begin
 end;
 
 // the way back to the spot (death = return, up in town / started far from the map): Aden -> the buffer, the supplies ->
-// the gatekeeper -> the teleport -> the rail from the landing point -> the spot. True = there
+// the hops (the gatekeeper + the teleport, then every hop= line) -> the rail from the landing point -> the spot. True = there
 function ReturnToSpot(): boolean;
-var X, Y, Z: integer;
+var X, Y, Z, k, StartK, Npc, HX, HY, HZ: integer;
+  Bp: string;
 begin
   result := false;
   if not SpotPos(X, Y, Z) then begin
     PauseRun('the way back: the map has no farm spot (star) and no safe point');
     exit;
   end;
-  if TeleportBp() = '' then begin
-    PauseRun('the way back: no teleport to the spot (page Map)');
-    exit;
-  end;
   if Z = 0 then Z := User.Z;
   Phase := 'return';
-  Say('[Return]', '=== Back to the spot ===', 128);
   CurTarget := 0;
   ApprOID := 0;
   RoamOn := false;
-  if not TeleportToAden() then begin
-    if KeepOn() then PauseRun('the way back: could not get to Aden');
-    exit;
-  end;
-  Delay(RandIn(1500, 4000));
-  TownBuff();
-  if not KeepOn() then exit;
-  BuySupplies();
-  if not KeepOn() then exit;
-  if not RunTo(GK_X, GK_Y, GK_Z, 150, false, 60000, 'to the gatekeeper') then
+  // already standing at one of the extra hops (its NPC is in sight): the chain goes on right from
+  // there - no Aden, no earlier hops. The LAST such hop wins (it is the closest to the spot)
+  StartK := 0;
+  if CfHopResume then
+    for k := HopCount() - 1 downto 1 do begin
+      Npc := 0; HX := 0; HY := 0; HZ := 0; Bp := '';
+      HopGet(k, Npc, HX, HY, HZ, Bp);
+      if (Npc > 0) and NpcInSight(Npc) then begin
+        StartK := k;
+        break;
+      end;
+    end;
+  if StartK > 0 then
+    Say('[Return]', '=== Back to the spot: the NPC of hop ' + IntToStr(StartK + 1) + ' is in sight - from there, no Aden ===', 128)
+  else begin
+    if TeleportBp() = '' then begin
+      PauseRun('the way back: no teleport to the spot (page Map)');
+      exit;
+    end;
+    Say('[Return]', '=== Back to the spot ===', 128);
+    if not TeleportToAden() then begin
+      if KeepOn() then PauseRun('the way back: could not get to Aden');
+      exit;
+    end;
+    Delay(RandIn(1500, 4000));
+    TownBuff();
     if not KeepOn() then exit;
-  if not TeleportToSpot() then begin
-    if KeepOn() then PauseRun('the way back: the teleport to the spot failed');
-    exit;
+    BuySupplies();
+    if not KeepOn() then exit;
   end;
-  Delay(RandIn(2000, 4000));
+  for k := StartK to HopCount() - 1 do begin
+    if not DoHop(k) then begin
+      if KeepOn() then PauseRun('the way back: hop ' + IntToStr(k + 1) + ' of ' + IntToStr(HopCount()) + ' failed');
+      exit;
+    end;
+    Delay(RandIn(2000, 4000));
+    if not KeepOn() then exit;
+  end;
   RailWalk();
   if not KeepOn() then exit;
   if not RunTo(X, Y, Z, PATH_REACHED, MapOk, 180000, 'to the spot') then begin
@@ -3680,6 +3915,304 @@ begin
   result := true;
 end;
 
+// ===================== pull: gather a pack, then fight (as the old wl_farm) =====================
+
+function OnUsCount(): integer;
+var i: integer;
+begin
+  result := 0;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if IsOnUs(i) then Inc(result);
+  end;
+end;
+
+// the nearest free mob (a target, not on us yet), Exclude left out; 0 = none
+function PullPickMob(Exclude: integer): integer;
+var i, NX, NY, NZ: integer;
+  D, BestD: double;
+begin
+  result := 0;
+  BestD := 1E18;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if not Takeable(i) then continue;
+    if IsOnUs(i) then continue;
+    if NpcList(i).OID = Exclude then continue;
+    NX := NpcList(i).X;
+    NY := NpcList(i).Y;
+    NZ := NpcList(i).Z;
+    D := User.DistTo(NX, NY, NZ);
+    if D < BestD then begin
+      BestD := D;
+      result := NpcList(i).OID;
+    end;
+  end;
+end;
+
+// pull on the move: where to run now - the goal bent a little to the side when the aggroed mobs
+// chasing us are between us and it, so the way to the next pile does not go through the pile on us
+procedure PullBend(TX, TY: integer; var GX, GY: integer);
+var i, NX, NY, NZ, UX, UY, Cnt: integer;
+  AX, AY, DX, DY, L, LX, LY, PX, PY, Dot, Cross, Side: double;
+begin
+  GX := TX;
+  GY := TY;
+  UX := User.X;
+  UY := User.Y;
+  AX := 0;
+  AY := 0;
+  Cnt := 0;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if not IsOnUs(i) then continue;
+    NX := NpcList(i).X;
+    NY := NpcList(i).Y;
+    NZ := NpcList(i).Z;
+    if User.DistTo(NX, NY, NZ) > PULL_BEND_R then continue;
+    AX := AX + NX;
+    AY := AY + NY;
+    Inc(Cnt);
+  end;
+  if Cnt = 0 then exit;
+  AX := AX / Cnt;
+  AY := AY / Cnt;
+  DX := TX - UX;
+  DY := TY - UY;
+  L := Sqrt(DX * DX + DY * DY);
+  if L < 1 then exit;
+  LX := DX / L;
+  LY := DY / L;
+  PX := AX - UX;
+  PY := AY - UY;
+  Dot := PX * LX + PY * LY;
+  if Dot < 0 then exit;                        // the chasers are behind us: straight
+  Cross := LX * PY - LY * PX;
+  if Cross > 0 then Side := -1 else Side := 1; // they are on the left: bend right (and the other way round)
+  GX := Round(UX + LX * PULL_BEND_FWD - LY * Side * PULL_BEND_OFF);
+  GY := Round(UY + LY * PULL_BEND_FWD + LX * Side * PULL_BEND_OFF);
+end;
+
+// one run tick of the pull on the move: a bent point is clicked plain, the straight goal goes by the map
+procedure PullMoveStep(OID: integer);
+var TX, TY, TZ, GX, GY, UZ: integer;
+begin
+  if not TgtPos(OID, TX, TY, TZ) then exit;
+  PullBend(TX, TY, GX, GY);
+  UZ := User.Z;
+  if (GX <> TX) or (GY <> TY) then NavStepPlain(GX, GY, UZ)
+  else NavStep(TX, TY, TZ, MapOk);
+  LastActAt := GetTickCount;
+end;
+
+// Pull (page Fight): no fight until pull_size mobs are on us - run to the nearest free mob, within
+// pull_range cast pull_skill with NO target (an AoE taunt round us: Provoke), the pile comes, the
+// next one... The pack is fought when: enough mobs on us, no more free ones in sight, our HP under
+// PULL_MIN_HP %, or no new mob for PULL_NOGAIN_MS. The pack dead - gathering starts again.
+// True = this tick is the pull's (no fight this tick)
+function PullTick(): boolean;
+var Cnt, OID, D, r, MoveOID, Nxt: integer;
+  InRange, Ready: boolean;
+begin
+  result := false;
+  if (CfFarm <> 'pack') or (CfPullSkill <= 0) then begin
+    PullGather := false;
+    BetweenPacks := false;
+    exit;
+  end;
+  if not HasSkill(CfPullSkill) then begin
+    if not PullWarned then begin
+      Say('[Pull]', 'No skill ' + IntToStr(CfPullSkill) + ' on this character - the pull is off (check the ID on the Fight page)', 255);
+      PullWarned := true;
+    end;
+    PullGather := false;
+    exit;
+  end;
+  PullWarned := false;
+  Cnt := OnUsCount();
+  if Cnt <> PullPrev then begin
+    if Cnt > PullPrev then PullGainAt := GetTickCount;
+    PullPrev := Cnt;
+  end;
+  if not PullGather then begin
+    if Cnt > 0 then begin
+      BetweenPacks := false;
+      exit;                            // fighting the pack now
+    end;
+    // the pack is dead: the btw+ rules first (a dispel of the fight toggle, a heal...), then the next
+    // pull; the flag stays up while one is firing, so its conditions hold until it is confirmed
+    BetweenPacks := true;
+    r := PickRule(MODE_NONE, 0);
+    if (r >= 0) and ((RuType[r] <> RT_SKILL) or (SkillLeft(RuID[r]) = 0)) then begin
+      Fire(r, 0);
+      What := 'between packs: ' + RuName[r];
+      LastActAt := GetTickCount;
+      result := true;
+      exit;
+    end;
+    BetweenPacks := false;
+    PullGather := true;                // gather the next one
+    PullGainAt := GetTickCount;
+    PullOID := 0;
+    PullTries := 0;
+  end;
+  if Cnt >= CfPullSize then begin
+    Say('[Pull]', IntToStr(Cnt) + ' mobs on us - fighting', 0);
+    PullGather := false;
+    exit;
+  end;
+  if Cnt > 0 then begin
+    if User.HP < PULL_MIN_HP then begin
+      Say('[Pull]', 'HP low - fighting ' + IntToStr(Cnt), 0);
+      PullGather := false;
+      exit;
+    end;
+    if GetTickCount - PullGainAt > PULL_NOGAIN_MS then begin
+      Say('[Pull]', 'No new mobs for ' + IntToStr(PULL_NOGAIN_MS div 1000) + ' s - fighting ' + IntToStr(Cnt), 0);
+      PullGather := false;
+      exit;
+    end;
+  end;
+  OID := PullPickMob(0);
+  if OID = 0 then begin
+    if Cnt > 0 then begin
+      Say('[Pull]', 'No more free mobs in sight - fighting ' + IntToStr(Cnt), 0);
+      PullGather := false;
+    end;
+    exit;                              // nobody around at all: buffs / roam as usual
+  end;
+  result := true;
+  // self buffs during the gather (toggles, pots); a rule with the condition gath- stays out of the pull
+  r := PickRule(MODE_NONE, 0);
+  if (r >= 0) and ((RuType[r] <> RT_SKILL) or (SkillLeft(RuID[r]) = 0)) then begin
+    Fire(r, 0);
+    What := 'pull: ' + RuName[r];
+    LastActAt := GetTickCount;
+    exit;
+  end;
+  What := 'pull ' + IntToStr(Cnt) + '/' + IntToStr(CfPullSize) + ': ' + TgtName(OID);
+  if OID <> PullOID then begin
+    PullOID := OID;
+    PullTries := 0;
+  end;
+  D := TgtDist(OID);
+  InRange := (D <= CfPullRange) and SeeTgt(OID);
+  Ready := (SkillLeft(CfPullSkill) = 0) and ((PullCastAt = 0) or (GetTickCount - PullCastAt >= PULL_AGGRO_MS));
+  if InRange and Ready then begin
+    if PullTries >= PULL_TRIES then begin
+      Dbg('[Pull]', TgtName(OID) + ' still free after ' + IntToStr(PullTries) + ' casts - left for a while');
+      MarkUnreach(OID);
+      PullOID := 0;
+      exit;
+    end;
+    if CfPullMove then StopMoving();   // a clean cast off the run
+    Engine.DUseSkill(CfPullSkill, false, false);
+    PullCastAt := GetTickCount;
+    Inc(PullTries);
+    LastActAt := GetTickCount;
+    exit;
+  end;
+  if not CfPullMove then begin
+    if not InRange then begin
+      ApproachTick(OID, CfPullRange);  // closer (round the walls of the map), human clicks and all
+      exit;
+    end;
+    What := What + ' (the skill reloads)';
+    LastActAt := GetTickCount;
+    exit;
+  end;
+  // pull on the move: never stand - run at this pile bending round the chasers, and once close enough
+  // while the taunt reloads, on toward the next one (the loop a player runs)
+  if (not InRange) and (NavStillMs() > PULL_STUCK_MS) then begin
+    Dbg('[Pull]', TgtName(OID) + ': stuck on the way - left for a while');
+    MarkUnreach(OID);
+    PullOID := 0;
+    NavStepReset();
+    exit;
+  end;
+  MoveOID := OID;
+  if D <= CfPullRange * PULL_NEXT_FRAC div 100 then begin
+    Nxt := PullPickMob(OID);
+    if Nxt <> 0 then MoveOID := Nxt;
+  end;
+  What := What + ' (on the move)';
+  PullMoveStep(MoveOID);
+end;
+
+// ===================== the pack fight (farm=pack, the pack is on us) =====================
+
+// The pack is gathered: only the pile within PACK_MELEE is fought, standing in it - no chasing single
+// mobs over the field. The target is the mob whose polearm swing catches the most aggro mobs (the most
+// others within PACK_SPLASH of it), and it is changed every pull_swap ms so the splash, the stuns and
+// the vamp hits walk over the whole pile. Mobs on us still running in and nobody in melee yet: stand
+// and let them come (up to PACK_COME_MS; one stuck far - we go to it as usual). The rules do the rest:
+// the stuns and Provoke by priority, the plain attack (type T) between them.
+// True = this tick is spent standing; else OID may be swapped to the best swing target
+function PackTick(var OID: integer): boolean;
+var i, j, NX, NY, NZ, JX, JY, N: integer;
+  BestA, BestO, BestAN, BestON: integer;
+  D, BestAD, BestOD, DX, DY: double;
+  Due, CurCand: boolean;
+begin
+  result := false;
+  if (CfFarm <> 'pack') or PullGather then exit;
+  if (OID = 0) or (OnUsCount() = 0) then exit;
+  Due := (PackSwapAt = 0) or (GetTickCount - PackSwapAt >= cardinal(CfPullSwap));
+  CurCand := false;
+  BestA := 0; BestAN := -1; BestAD := 0;     // the best candidate of all ...
+  BestO := 0; BestON := -1; BestOD := 0;     // ... and the best that is NOT the current target
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if not IsOnUs(i) then continue;
+    NX := NpcList(i).X;
+    NY := NpcList(i).Y;
+    NZ := NpcList(i).Z;
+    D := User.DistTo(NX, NY, NZ);
+    if D > PACK_MELEE then continue;
+    N := 0;                                  // the aggro mobs the swing through this one would catch
+    for j := 0 to NpcList.Count - 1 do begin
+      if j >= NpcList.Count then break;
+      if not IsOnUs(j) then continue;
+      JX := NpcList(j).X;
+      JY := NpcList(j).Y;
+      DX := JX - NX;
+      DY := JY - NY;
+      if Sqrt(DX * DX + DY * DY) <= PACK_SPLASH then Inc(N);
+    end;
+    if (N > BestAN) or ((N = BestAN) and (D < BestAD)) then begin
+      BestA := NpcList(i).OID;
+      BestAN := N;
+      BestAD := D;
+    end;
+    if NpcList(i).OID = CurTarget then CurCand := true
+    else if (N > BestON) or ((N = BestON) and (D < BestOD)) then begin
+      BestO := NpcList(i).OID;
+      BestON := N;
+      BestOD := D;
+    end;
+  end;
+  // nobody in melee yet: the pile is still running in - stand and wait for it
+  if BestAN < 0 then begin
+    if PackComeSince = 0 then PackComeSince := GetTickCount;
+    if GetTickCount - PackComeSince < PACK_COME_MS then begin
+      CurTarget := 0;
+      ApprOID := 0;
+      What := 'pack: letting the pile come (' + IntToStr(OnUsCount()) + ' on us)';
+      LastActAt := GetTickCount;
+      result := true;
+      exit;
+    end;
+    exit;                                    // they are not coming (stuck / an archer): go to them as usual
+  end;
+  PackComeSince := 0;
+  if (not Due) and CurCand then begin        // the current one keeps the swing until the swap moment
+    OID := CurTarget;
+    exit;
+  end;
+  if BestON >= 0 then OID := BestO else OID := BestA;
+  if OID <> CurTarget then PackSwapAt := GetTickCount;
+end;
+
 // ===================== the farm tick =====================
 
 procedure FarmTick();
@@ -3743,7 +4276,9 @@ begin
   if GetTickCount < KillPauseUntil then begin
     if (not KillCutDone) and AnyOnUs() then begin
       KillCutDone := true;
-      Cut := KillAt + cardinal(RandIn(250, 600));
+      // the pack fight: the pile still beats us, the next swing comes almost at once
+      if CfFarm = 'pack' then Cut := KillAt + cardinal(RandIn(100, 300))
+      else Cut := KillAt + cardinal(RandIn(250, 600));
       if Cut < KillPauseUntil then KillPauseUntil := Cut;
     end;
     if GetTickCount < KillPauseUntil then begin
@@ -3752,6 +4287,8 @@ begin
       exit;
     end;
   end;
+  if PullTick() then exit;             // gathering a pack: no fight until it is big enough
+  if PackTick(OID) then exit;          // the pack fight: stand in the pile / swap the swing target
   if OID = 0 then begin
     CurTarget := 0;
     ApprOID := 0;
@@ -3834,7 +4371,8 @@ begin
     end;
     if WasDead then begin
       WasDead := false;
-      ReturnAfter := GetTickCount + RESPAWN_WAIT_MS;
+      // stand in town town_wait s (random in between) before the way back starts
+      ReturnAfter := GetTickCount + cardinal(RandIn(CfTownWaitMin, CfTownWaitMax)) * 1000;
       StartBuff := true;                      // the buffs are gone: the buffer before anything (when nothing hits us)
       Say('[PvE]', 'Alive again', 0);
       NavStepReset();

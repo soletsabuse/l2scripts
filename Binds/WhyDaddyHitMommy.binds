@@ -5,54 +5,28 @@ hold_target=1
 
 [bind]
 on=1
-key=Equal
-name=MaxHP
-items=27060+0|11142+0|21580+8|28302+8|29987+0@r|29666+0|29600+0|11510+6|11505+6|11506+6|11509+6|11507+6
-skills=
-back=1
-ctrl=0
-shift=0
-need_target=1
-attack=0
-self=0
-safe=0
-delay=0
-
-[bind]
-on=1
-key=Minus
-name=Sliva
-items=7715+0|27060+0|31002+0|15012+0|5779+0|441+0|472+0|2459+0|-slot:talismans|-slot:shirt|-slot:belt|-slot:rring
-skills=
-back=1
-ctrl=0
-shift=0
-need_target=1
-attack=0
-self=0
-safe=0
-delay=0
-
-[bind]
-on=1
 key=F2
-name=Shield Stun
-items=10982+0|27060+0
+name=stun
+items=27060+3|10982+0
 skills=92
 back=1
-ctrl=1
+ctrl=0
 shift=0
 need_target=1
 attack=0
 self=0
 safe=0
 delay=0
+on_cast=
+cast_back=1
+cast_delay=0
+skip_buffs=
 
 [bind]
 on=1
 key=F3
 name=Tribunal
-items=11238+15|27060+0
+items=12931+15|27060+3
 skills=400
 back=1
 ctrl=1
@@ -62,12 +36,16 @@ attack=0
 self=0
 safe=0
 delay=0
+on_cast=
+cast_back=1
+cast_delay=0
+skip_buffs=
 
 [bind]
 on=1
-key=F5
+key=F4
 name=Schackle
-items=8143+0|27060+0
+items=8143+0|27060+3
 skills=403
 back=1
 ctrl=0
@@ -77,12 +55,16 @@ attack=0
 self=0
 safe=0
 delay=0
+on_cast=
+cast_back=1
+cast_delay=0
+skip_buffs=
 
 [bind]
 on=1
-key=F6
+key=F5
 name=Phys Silence
-items=8145+0|27060+0
+items=8145+0|27060+3
 skills=353
 back=1
 ctrl=1
@@ -92,12 +74,16 @@ attack=0
 self=0
 safe=0
 delay=0
+on_cast=
+cast_back=1
+cast_delay=0
+skip_buffs=
 
 [bind]
 on=1
 key=1
 name=DB + attack
-items=11201+16
+items=12902+16
 skills=
 back=1
 ctrl=0
@@ -107,12 +93,16 @@ attack=1
 self=0
 safe=0
 delay=0
+on_cast=
+cast_back=1
+cast_delay=0
+skip_buffs=
 
 [bind]
 on=1
 key=2
 name=Fb + shield
-items=27060+0|11238+15
+items=27060+3|12931+15
 skills=
 back=1
 ctrl=0
@@ -122,12 +112,16 @@ attack=0
 self=0
 safe=0
 delay=0
+on_cast=
+cast_back=1
+cast_delay=0
+skip_buffs=
 
 [bind]
 on=1
 key=4
 name=Sacrifice self
-items=11111+0|27060+0
+items=11111+0|27060+3
 skills=69
 back=1
 ctrl=0
@@ -137,3 +131,45 @@ attack=0
 self=1
 safe=1
 delay=0
+on_cast=
+cast_back=1
+cast_delay=0
+skip_buffs=
+
+[bind]
+on=1
+key=Minus
+name=low hp
+items=29202+0|29452+0|29956+0@l|29957+0|517+0|2435+0|2459+0|472+0|441+0|28309+8|29672+0|33103+5@l|33104+5@r|7715+0|27060+3|31002+0|16103+0|29652+0|29662+0|21580+8|6660+8@r
+skills=
+back=1
+ctrl=0
+shift=0
+need_target=1
+attack=0
+self=0
+safe=0
+delay=0
+on_cast=
+cast_back=1
+cast_delay=0
+skip_buffs=
+
+[bind]
+on=1
+key=Equal
+name=max hp
+items=11142+0|27060+3|11507+5|29042+6|11505+5|11506+6|11509+5
+skills=
+back=1
+ctrl=0
+shift=0
+need_target=1
+attack=0
+self=0
+safe=0
+delay=0
+on_cast=
+cast_back=1
+cast_delay=0
+skip_buffs=

@@ -554,7 +554,7 @@ async function liveToggle(e) {
     if (!h) { toast('Pick the Library\\Nav folder (once)'); h = await picker(o => showDirectoryPicker(o), { mode: 'read' }); }
     if (h.name.toLowerCase() !== 'nav') h = (await liveSub(h, 'Nav')) || (await liveSub(h, 'Library', 'Nav')) || h;
     liveDir = h; idb('readwrite', st => st.put(h, 'liveDir'));
-    liveOn = true; liveUi(); clearTimeout(livePollT); livePoll();
+    liveOn = true; liveUi(); clearTimeout(livePollT); livePoll(); liveAnimStart();
   } catch (x) { if (x.name !== 'AbortError') toast('Live: ' + x.message); }
 }
 // one snapshot; null = half written (no END yet)
@@ -599,23 +599,59 @@ async function livePoll() {
 }
 function liveMain() { let best = null; for (const L of Object.values(lives)) if (L.d && (!best || L.mod > best.mod)) best = L; return best; }
 function liveFollow() {
+  if (liveAnimT) return;                    // the glide loop (liveAnim) owns the camera: no jumps on top
   if (!$('liveFollow').checked) return;
   const L = liveMain(); if (!L || !L.d.u) return;
   const X = sx(L.d.u.x), Y = sy(L.d.u.y), m = 0.25;
   if (X < W() * m || X > W() * (1 - m) || Y < H() * m || Y > H() * (1 - m)) { ox += W() / 2 - X; oy += H() / 2 - Y; }
 }
+// the live picture glides: the dot slides to each 0.3 s snapshot and the camera drifts after it in
+// small steps (~30 fps) instead of jumping with every poll
+let liveAnimT = 0, liveAnimAt = 0;
+function liveAnim(ts) {
+  if (!liveOn) { liveAnimT = 0; return; }
+  liveAnimT = requestAnimationFrame(liveAnim);
+  if (ts - liveAnimAt < 30) return;
+  liveAnimAt = ts;
+  let need = false;
+  for (const L of liveShown()) {
+    const d = L.d; if (!d || !d.u) continue;
+    if (!L.sm) { L.sm = { x: d.u.x, y: d.u.y }; need = true; }
+    const dx = d.u.x - L.sm.x, dy = d.u.y - L.sm.y, dist = Math.hypot(dx, dy);
+    if (dist > 1500) { L.sm.x = d.u.x; L.sm.y = d.u.y; need = true; }        // a teleport: snap over
+    else if (dist > 0.5) { L.sm.x += dx * 0.18; L.sm.y += dy * 0.18; need = true; }
+  }
+  if ($('liveFollow').checked) {
+    const L = liveMain();
+    if (L && L.d && L.d.u) {
+      const px = L.sm ? L.sm.x : L.d.u.x, py = L.sm ? L.sm.y : L.d.u.y;
+      const X = sx(px), Y = sy(py), m = 0.32;
+      if (X < W() * m || X > W() * (1 - m) || Y < H() * m || Y > H() * (1 - m)) {
+        ox += (W() / 2 - X) * 0.08;
+        oy += (H() / 2 - Y) * 0.08;
+        need = true;
+      }
+    }
+  }
+  if (need) draw();
+}
+function liveAnimStart() { if (!liveAnimT) liveAnimT = requestAnimationFrame(liveAnim); }
 function liveUi() {
   const b = $('liveBtn'), L = liveMain(), age = L ? (Date.now() - L.mod) / 1000 : Infinity;
   b.classList.toggle('on', liveOn && age < 3); b.classList.toggle('stale', liveOn && age >= 3);
   $('liveTxt').textContent = !liveOn ? 'Live' : liveErr ? 'Live: ' + liveErr : !L ? 'Live: no bot runs pve.txt' :
     age < 3 ? 'Live · ' + (L.d.name || '') : 'Live · ' + Math.round(age) + ' s old';
 }
+// the lives on the screen: inside the panel only the character the panel looks at (two boxes farming
+// one spot do not pile their dots on each other); the standalone page shows every fresh bot
+function liveShown() { return pveLive() ? (lives[pveFollow] ? [lives[pveFollow]] : []) : Object.values(lives); }
+function pveLive() { return typeof pveFollow === 'string' && pveFollow !== ''; }
 function drawLive() {
   if (!liveOn) return;
   const now = Date.now();
   const txt = (s, X, Y, c, b) => { ctx.font = (b ? 'bold ' : '') + '11px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(s, X, Y); ctx.fillStyle = c; ctx.fillText(s, X, Y); };
-  for (const L of Object.values(lives)) { const d = L.d; if (!d || !d.u) continue;
-    const old = now - L.mod > 3000, U = [d.u.x, d.u.y];
+  for (const L of liveShown()) { const d = L.d; if (!d || !d.u) continue;
+    const old = now - L.mod > 3000, U = L.sm ? [L.sm.x, L.sm.y] : [d.u.x, d.u.y];
     ctx.save(); ctx.setLineDash([]);
     // the run: whole only while "Paint my run" is on (PvePanel), else a short tail - the last 20 s
     { const tr = trailOn ? L.trail : L.trail.filter(p => !p[2] || now - p[2] < 20000);   // (draws run after the whole script)
@@ -2137,10 +2173,12 @@ async function livePollPanel() {
 function liveSet(on) {
   if (on === liveOn) return;
   liveOn = on; clearTimeout(livePollT); liveUi(); draw();
-  if (on) livePollPanel();
+  if (on) { livePollPanel(); liveAnimStart(); }
 }
 const liveMainAll = liveMain;
-liveMain = function () { const L = pveFollow && lives[pveFollow]; return L && L.d ? L : liveMainAll(); };
+// inside the panel the main live is ONLY the panel's character: another box on the same spot is
+// neither drawn nor followed
+liveMain = function () { const L = pveFollow && lives[pveFollow]; return L && L.d ? L : (pveLive() ? null : liveMainAll()); };
 // paint my run: the cells within trailR of the run become walkable (unknown cells only)
 function trailPaint(L, u) {
   if (!trailOn || L !== liveMain() || u.dead) return;

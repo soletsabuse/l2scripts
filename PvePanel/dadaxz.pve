@@ -1,8 +1,8 @@
 # PvePanel settings of dadaxz - written by the panel (pve.html); pve.txt reads them all the time
 run=1
 run_id=1795313458815
-grid=map.navgrid
-grid_ver=1795313454717
+grid=parnasus_kindered_last_.navgrid
+grid_ver=1797125734180
 spam_ms=100
 target_range=900
 see_first=1

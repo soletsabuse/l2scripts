@@ -25,6 +25,12 @@ unit WlFarm;
 //     AddRoamPoint(x, y, z);               // optional, any number: run over THESE points instead of the auto grid
 //     AddSupply(SOULSHOT_S, 5000, 10000);  // optional, any number: less than min -> buy up to max (shop as in
 //                                          //   necro_fight / sh_solo: PremShopList -> multisell 7300)
+//     SetTownRevive(3, 7);                 // died -> wait 3..7 sec (random) -> "To Village" (no line = wait for a res)
+//     SetReturnTeleport('_bbs_teleport?id=NN&fromtown=N');  // after the revive: this bypass teleports us to the spot
+//     AddReturnPoint(x, y, z);             // optional, any number: after the teleport run over these points
+//     SetPveTeleport(NpcID, 'bypass');     // INSTEAD of SetReturnTeleport: PvE zone - talk to this NPC
+//                                          //   (target + dialog) and send the bypass from its dialog
+//     SetPveNpcPoint(x, y, z);             // optional: walk here first (the NPC stands at this point)
 //     RunFarm();
 //   end.
 //
@@ -36,7 +42,9 @@ unit WlFarm;
 //          reuse (pressed with DUseSkill, no waiting), auto attack in between
 //   LOOT : pick up the drop around, then the next pull
 // Farm area: the zone active in the bot, or (none) FarmRadius around the start point.
-// Death: wait for a resurrection. No town / teleport / supplies.
+// Death: no SetTownRevive = wait for a resurrection. With SetTownRevive: random 3..7 sec ->
+// "To Village" -> SetReturnTeleport bypass (or SetPveTeleport: talk to the NPC + its bypass) ->
+// run over the AddReturnPoint points -> farm on.
 
 interface
 
@@ -78,6 +86,11 @@ procedure AddSupply(ItemID: integer; MinCount, MaxCount: integer);
 procedure AddIgnoreName(Name: string);
 procedure SetRoam(Enabled: boolean);
 procedure AddRoamPoint(X, Y, Z: integer);
+procedure SetTownRevive(MinSec, MaxSec: integer);
+procedure SetReturnTeleport(Bypass: string);
+procedure AddReturnPoint(X, Y, Z: integer);
+procedure SetPveTeleport(NpcID: integer; Bypass: string);
+procedure SetPveNpcPoint(X, Y, Z: integer);
 procedure RunFarm();
 
 implementation
@@ -126,6 +139,17 @@ const
   ROAM_RUN_MS      = 30000;   // roam: one run at most this long
   ROAM_STUCK_MS    = 3000;    // roam: not moving this long = no way there, take another point
   BACK_RUN_MS      = 30000;
+  // death / return (SetTownRevive + SetReturnTeleport / SetPveTeleport)
+  RESPAWN_SETTLE   = 4000;    // ms after we got up in town before doing anything
+  TP_WAIT_MS       = 12000;   // after the teleport bypass: wait this long for the position to change
+  TP_MOVED         = 2500;    // moved farther than this = the teleport happened
+  TP_RETRIES       = 3;       // teleport tries in one return
+  RETURN_RETRIES   = 5;       // whole returns (teleport + run) before giving up
+  RET_REACHED      = 150;     // "I am at the return point"
+  RET_POINT_MS     = 60000;   // one return point at most this long
+  RET_STEP         = 1500;    // long return stretches are split into pieces of this length (as spot_farm)
+  NPC_WALK_MS      = 60000;   // walk to the PvE NPC at most this long
+  DLG_WAIT         = 1500;    // ms after the NPC dialog opens
   USE_FINDPATH     = true;    // runs follow the bot's FindPath (it goes round the avoid zones drawn on the
                               //   bot map, as necro_fight); false = one click straight at the goal
   PATH_REBUILD_MS  = 3000;    // FindPath: rebuild the path this often (the mob moves)
@@ -164,6 +188,13 @@ var
   RoamX, RoamY, RoamZ: array of integer;     // roam points (AddRoamPoint or the auto grid)
   RoamSeenAt: array of cardinal;             // when we were near each point (0 = never)
   RoamUser: boolean;                         // points from AddRoamPoint
+  ReviveMinS, ReviveMaxS: integer;           // SetTownRevive (0 = wait for a res, no town)
+  ReturnBypass: string;                      // SetReturnTeleport ('' = none)
+  RetX, RetY, RetZ: array of integer;        // AddReturnPoint: run after the teleport
+  PveNpcID: integer;                         // SetPveTeleport (0 = none)
+  PveBypass: string;
+  PveNpcX, PveNpcY, PveNpcZ: integer;        // SetPveNpcPoint
+  PveNpcPointSet: boolean;
 
   // state
   SkipOID: array[0..15] of integer;
@@ -295,6 +326,54 @@ begin
   RoamSeenAt[n] := 0;
   RoamUser := true;
   RoamOn := true;
+end;
+
+// died -> wait MinSec..MaxSec (random) -> "To Village". Without this line the script
+// just waits for a resurrection where it lies (old behaviour)
+procedure SetTownRevive(MinSec, MaxSec: integer);
+begin
+  ReviveMinS := MinSec;
+  ReviveMaxS := MaxSec;
+  if ReviveMinS < 1 then ReviveMinS := 1;
+  if ReviveMaxS < ReviveMinS then ReviveMaxS := ReviveMinS;
+end;
+
+// after the revive in town: this bypass teleports us to the spot (sent straight to the server,
+// as the buff bypasses)
+procedure SetReturnTeleport(Bypass: string);
+begin
+  ReturnBypass := Bypass;
+end;
+
+// after the teleport: run over these points (any number) - the last one should be on the spot /
+// inside the bot zone. No points = farm from where the teleport dropped us
+procedure AddReturnPoint(X, Y, Z: integer);
+var n: integer;
+begin
+  n := Length(RetX);
+  SetLength(RetX, n + 1);
+  SetLength(RetY, n + 1);
+  SetLength(RetZ, n + 1);
+  RetX[n] := X;
+  RetY[n] := Y;
+  RetZ[n] := Z;
+end;
+
+// PvE zone INSTEAD of SetReturnTeleport: find this NPC, talk to it (target + dialog) and send
+// the bypass from its dialog. SetPveTeleport set = it wins over SetReturnTeleport
+procedure SetPveTeleport(NpcID: integer; Bypass: string);
+begin
+  PveNpcID := NpcID;
+  PveBypass := Bypass;
+end;
+
+// optional: the PvE NPC stands here - walk to this point first (no line = the NPC must be in sight)
+procedure SetPveNpcPoint(X, Y, Z: integer);
+begin
+  PveNpcX := X;
+  PveNpcY := Y;
+  PveNpcZ := Z;
+  PveNpcPointSet := true;
 end;
 
 // other players' summons, chests: never pulled / hit
@@ -1606,6 +1685,215 @@ begin
   if SupplyLow() then BuySupplies();
 end;
 
+// ===================== death: town revive + teleport back =====================
+
+// blocking walk to one point: MoveTo repeated until we are there (one MoveTo can stop half
+// way on a long run, as spot_farm) or the timeout passes
+function WalkPoint(X, Y, Z: integer; TimeoutMs: integer): boolean;
+var Started: cardinal;
+begin
+  result := false;
+  Started := GetTickCount;
+  while (not User.Dead) and IsOnline() do begin
+    if User.DistTo(X, Y, Z) < RET_REACHED then begin
+      result := true;
+      exit;
+    end;
+    if GetTickCount - Started > cardinal(TimeoutMs) then begin
+      Engine.Msg('[Return]', 'Could not reach ' + IntToStr(X) + ', ' + IntToStr(Y) + ' in ' +
+        IntToStr(TimeoutMs div 1000) + ' sec', 128);
+      exit;
+    end;
+    Engine.MoveTo(X, Y, Z);
+    Delay(300);
+  end;
+end;
+
+// a long stretch is split into RET_STEP pieces (the client refuses very long MoveTo runs)
+function WalkStretch(X, Y, Z: integer): boolean;
+var FX, FY, FZ, Steps, s: integer;
+  Dist: double;
+begin
+  result := false;
+  FX := User.X;
+  FY := User.Y;
+  FZ := User.Z;
+  Dist := User.DistTo(X, Y, Z);
+  Steps := Trunc(Dist / RET_STEP) + 1;
+  for s := 1 to Steps - 1 do begin
+    // intermediate points do not have to be reached exactly
+    WalkPoint(FX + (X - FX) * s div Steps, FY + (Y - FY) * s div Steps, FZ + (Z - FZ) * s div Steps, RET_POINT_MS);
+    if User.Dead or (not IsOnline()) then exit;
+  end;
+  result := WalkPoint(X, Y, Z, RET_POINT_MS);
+end;
+
+// first live NPC with this template ID; 0 = not in sight
+function FindNpcByID(NpcID: integer): integer;
+var i: integer;
+begin
+  result := 0;
+  for i := 0 to NpcList.Count - 1 do
+    if (NpcList(i).ID = NpcID) and (not NpcList(i).Dead) then begin
+      result := NpcList(i).OID;
+      exit;
+    end;
+end;
+
+// the bypass was sent: wait until we land somewhere else; true = we really moved
+function WaitTeleported(FromX, FromY, FromZ: integer): boolean;
+var Waited: integer;
+begin
+  Waited := 0;
+  while (Waited < TP_WAIT_MS) and (not User.Dead) and IsOnline() do begin
+    if User.DistTo(FromX, FromY, FromZ) > TP_MOVED then begin
+      Delay(2000);                     // let the world load
+      result := true;
+      exit;
+    end;
+    Delay(500);
+    Waited := Waited + 500;
+  end;
+  result := User.DistTo(FromX, FromY, FromZ) > TP_MOVED;
+end;
+
+// SetReturnTeleport: the bypass straight to the server (as the buff bypasses), with a confirm
+// in case the server shows a teleport dialog
+function TeleportByBypass(): boolean;
+var Try_, FromX, FromY, FromZ: integer;
+begin
+  result := false;
+  for Try_ := 1 to TP_RETRIES do begin
+    if User.Dead or (not IsOnline()) then exit;
+    FromX := User.X;
+    FromY := User.Y;
+    FromZ := User.Z;
+    Engine.Msg('[Return]', 'Teleport to the spot (try ' + IntToStr(Try_) + '): ' + ReturnBypass, 0);
+    Engine.BypassToServer(ReturnBypass);
+    Delay(1000);
+    Engine.ConfirmDialog(true);
+    if WaitTeleported(FromX, FromY, FromZ) then begin
+      Engine.Msg('[Return]', 'Teleported', 128);
+      result := true;
+      exit;
+    end;
+    Engine.Msg('[Return]', 'Teleport did not happen, retry', 128);
+    Delay(2000);
+  end;
+end;
+
+// SetPveTeleport: walk to the NPC (SetPveNpcPoint), target it, open its dialog, send the bypass
+function TeleportByNpc(): boolean;
+var Try_, OID, FromX, FromY, FromZ: integer;
+begin
+  result := false;
+  if PveNpcPointSet and (User.DistTo(PveNpcX, PveNpcY, PveNpcZ) > 600) then begin
+    Engine.Msg('[Return]', 'Walking to the PvE NPC', 0);
+    if not WalkStretch(PveNpcX, PveNpcY, PveNpcZ) then
+      WalkPoint(PveNpcX, PveNpcY, PveNpcZ, NPC_WALK_MS);   // one more plain try
+    if User.Dead or (not IsOnline()) then exit;
+  end;
+
+  for Try_ := 1 to TP_RETRIES do begin
+    if User.Dead or (not IsOnline()) then exit;
+    OID := FindNpcByID(PveNpcID);
+    if OID = 0 then begin
+      Engine.Msg('[Return]', 'PvE NPC ' + IntToStr(PveNpcID) + ' is not in sight (SetPveNpcPoint?)', 128);
+      Delay(2000);
+      continue;
+    end;
+    FromX := User.X;
+    FromY := User.Y;
+    FromZ := User.Z;
+    Engine.Msg('[Return]', 'Talking to the PvE NPC (try ' + IntToStr(Try_) + ')', 0);
+    Engine.SetTarget(OID);
+    Delay(800);
+    if Engine.DlgOpen(PveNpcID) then begin
+      Delay(DLG_WAIT);
+      Engine.BypassToServer(PveBypass);
+      Delay(1000);
+      Engine.ConfirmDialog(true);
+      if WaitTeleported(FromX, FromY, FromZ) then begin
+        Engine.Msg('[Return]', 'Teleported to the PvE zone', 128);
+        result := true;
+        exit;
+      end;
+    end else
+      Engine.Msg('[Return]', 'Could not open the NPC dialog', 128);
+    Delay(2000);
+  end;
+end;
+
+// the AddReturnPoint points one after another (a missed point is reported, we still try the next)
+procedure RunReturnPoints();
+var i: integer;
+begin
+  if Length(RetX) = 0 then exit;
+  Engine.Msg('[Return]', 'Running to the spot (' + IntToStr(Length(RetX)) + ' points)', 0);
+  for i := 0 to Length(RetX) - 1 do begin
+    if User.Dead or (not IsOnline()) then exit;
+    WalkStretch(RetX[i], RetY[i], RetZ[i]);
+  end;
+  StopMove();
+end;
+
+// one full return: teleport (PvE NPC wins when both are set) + the run. false = nothing worked
+function ReturnToSpot(): boolean;
+begin
+  result := false;
+  if PveNpcID > 0 then begin
+    if not TeleportByNpc() then exit;
+  end else if ReturnBypass <> '' then begin
+    if not TeleportByBypass() then exit;
+  end;
+  if User.Dead or (not IsOnline()) then exit;
+  RunReturnPoints();
+  result := not User.Dead;
+end;
+
+// died: wait the random 3..7 sec -> "To Village" -> back to the spot. Without SetTownRevive
+// the old behaviour: lie there and wait for a resurrection
+procedure HandleDeath();
+var WaitS, Try_: integer;
+begin
+  if ReviveMinS <= 0 then begin
+    Engine.Msg('[WL]', 'Died, waiting for a resurrection', 128);
+    while User.Dead do Delay(1000);
+    Delay(3000);
+    exit;
+  end;
+
+  WaitS := ReviveMinS + Random(ReviveMaxS - ReviveMinS + 1);
+  Engine.Msg('[WL]', 'Died, "To Village" in ' + IntToStr(WaitS) + ' sec', 128);
+  while (WaitS > 0) and User.Dead do begin
+    Delay(1000);
+    Dec(WaitS);
+  end;
+
+  while User.Dead and IsOnline() do begin
+    Engine.Msg('[WL]', 'Pressing "To Village"', 128);
+    Engine.GoHome;
+    Delay(2000);
+  end;
+  if not IsOnline() then exit;
+  Delay(RESPAWN_SETTLE);
+
+  if (ReturnBypass = '') and (PveNpcID = 0) and (Length(RetX) = 0) then exit;   // nothing to return by
+
+  for Try_ := 1 to RETURN_RETRIES do begin
+    if User.Dead or (not IsOnline()) then exit;   // died again: the main loop calls us once more
+    if ReturnToSpot() then begin
+      Engine.Msg('[WL]', 'Back on the spot, farming on', 128);
+      exit;
+    end;
+    Engine.Msg('[Return]', 'Return failed, retry in 10 sec (' + IntToStr(Try_) + '/' +
+      IntToStr(RETURN_RETRIES) + ')', 128);
+    Delay(10000);
+  end;
+  Engine.Msg('[Return]', 'Could not get back to the spot after ' + IntToStr(RETURN_RETRIES) +
+    ' tries - farming from where we stand', 128);
+end;
+
 // ===================== start =====================
 
 procedure LoadArea();
@@ -1650,6 +1938,7 @@ begin
   if not CloseSet then ProvokeClose := 300;
   if not ForeignSet then SkipForeign := true;
   if not MaxDistSet then PullMaxDist := 3000;
+  Randomize;
   LoadIgnoreNames();
   LoadArea();
   if RoamOn then BuildRoamGrid();
@@ -1663,9 +1952,7 @@ begin
     if not IsOnline() then continue;
 
     if User.Dead then begin
-      Engine.Msg('[WL]', 'Died, waiting for a resurrection', 128);
-      while User.Dead do Delay(1000);
-      Delay(3000);
+      HandleDeath();                   // SetTownRevive: town + teleport back; else wait for a res
       continue;
     end;
 

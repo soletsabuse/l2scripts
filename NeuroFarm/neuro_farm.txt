@@ -1,0 +1,634 @@
+uses SysUtils, Classes, NeuroLog in 'neuro_log.pas';
+
+// =============================================================================
+// NeuroFarm, the test farm: plays like YOU, from your recordings.
+//   1. neuro_rec.txt records you farming by hand (data\<char>_*.jsonl)
+//   2. python neuro_learn.py  ->  profile_<char>.txt next to this script
+//   3. stand on the spot, start this script; stop it to end
+// Every pause and every run click is drawn from YOUR recorded ones (each +-JITTER %), not from a formula:
+//   kill_next    your mob died -> the next one clicked      tgt_skill   a mob clicked -> the skill pressed
+//   after_cast   the cast over, the mob alive -> again       move_iv     a run click -> the next one
+//   click_dist   how far ahead you click                     click_ang   how far off the line to the mob (degrees)
+//   rank         which mob you take: 0 the nearest, 1 the 2nd nearest ...
+//   move_cast_pct, move_cast_left   you run on toward the next mob while the spell flies: how often, how much of
+//                the cast is left then
+//   dbl_pct      double clicks;  spot  where you farmed (x y radius);  skill / range  the skill (the class part
+//                comes separately later)
+// Only the bot's API: Engine.SetTarget, Engine.DUseSkill, Engine.DMoveTo.
+// What the bot does is written for the checks (neuro_log.pas): data_bot\<char>_*.jsonl - the bot's calls ("src": "bot"),
+// the client's packets as they really went ("src": "hook"), the world every 250 ms, the pauses drawn ("note").
+// Compare with your play: python neuro_learn.py --check <char>
+// A test: no potions, no buffs, no way back - it stops on low HP or a death.
+// =============================================================================
+
+const
+  TICK_MS   = 40;
+  JITTER    = 8;          // % round each drawn value
+  HP_STOP   = 35;         // our HP % below this: the test stops
+  STUCK_MS  = 12000;      // our mob not hit this long: another one
+  RETRY_MS  = 700;        // a press that started no cast: again after this ...
+  RUNIN_MS  = 3000;       // ... but not while the game runs us in to the mob after a press (this long at most)
+  SEE_TRIES = 3;          // "Cannot see target." this many times at one mob (each time a run to it first): another mob
+  SKIP_MS   = 20000;      // ... and that one is not taken this long
+  SPOT_NEAR = 4000;       // a recorded spot this near to where we start: its own section of the profile
+  REACH_ADD = 150;        // the mob this much past your usual reach: pressed anyway (the game runs the rest)
+  LOOK_MS   = 5000;       // where we look = the way of our last run click this long (the camera stand-in), then our mob
+  MAXV      = 4096;
+
+var
+  // the profile: key k -> its numbers PrV[PrStart[k] .. + PrCnt[k] - 1]
+  PrKey: array[0..31] of string;
+  PrStart, PrCnt: array[0..31] of integer;
+  PrN, PrVN: integer;
+  PrV: array[0..4095] of integer;
+  SkillID, Reach, SpotX, SpotY, SpotR, MoveCastPct, DblPct, CsMovePct: integer;
+  SpotPre: string;                     // the profile's section of our spot ("s2." ...; '' = all your recordings)
+  // the farm
+  Tgt, LastTgt: integer;               // our mob (0 = none); the last one we took
+  LookX, LookY: double;                // the way of our last run click (where "the camera" looks) ...
+  LookAt: cardinal;                    // ... and when
+  NextAt, PressAt, MoveAt, LastHitAt: cardinal;
+  CastSeen: boolean;                   // casting a tick ago
+  PreDecided, PreDone: boolean;        // this cast: its moment to run on drawn / the run on done (or not wanted)
+  PreLeft: integer;                    // ... when this much of it is left (ms)
+  NextPick: integer;                   // the mob we ran on toward during the cast: the next one taken
+  CantSeeSeen, CantSeeTries: integer;  // "Cannot see target." messages handled; ... at our mob so far
+  SkipOID: integer;                    // a mob we could not see: not taken before SkipUntil
+  SkipUntil: cardinal;
+  LastPressAt: cardinal;               // our last skill press
+  Running: boolean;
+
+// ===================== the profile =====================
+
+// the next word of S (spaces between); S keeps the rest
+function NextWord(var S: string): string;
+var p: integer;
+begin
+  S := Trim(S);
+  p := Pos(' ', S);
+  if p = 0 then begin
+    result := S;
+    S := '';
+  end else begin
+    result := Copy(S, 1, p - 1);
+    S := Copy(S, p + 1, Length(S));
+  end;
+end;
+
+function LoadProfile(Path: string): boolean;
+var L: TStringList;
+  i, p: integer;
+  Line, K, V, W: string;
+begin
+  result := false;
+  PrN := 0;
+  PrVN := 0;
+  if not FileExists(Path) then exit;
+  L := TStringList.Create;
+  try
+    L.LoadFromFile(Path);
+    for i := 0 to L.Count - 1 do begin
+      Line := Trim(L[i]);
+      if (Line = '') or (Copy(Line, 1, 1) = '#') then continue;
+      p := Pos('=', Line);
+      if (p <= 1) or (PrN >= 32) then continue;
+      K := LowerCase(Trim(Copy(Line, 1, p - 1)));
+      V := Copy(Line, p + 1, Length(Line));
+      PrKey[PrN] := K;
+      PrStart[PrN] := PrVN;
+      PrCnt[PrN] := 0;
+      W := NextWord(V);
+      while (W <> '') and (PrVN < MAXV) do begin
+        PrV[PrVN] := StrToIntDef(W, 0);
+        PrVN := PrVN + 1;
+        PrCnt[PrN] := PrCnt[PrN] + 1;
+        W := NextWord(V);
+      end;
+      PrN := PrN + 1;
+    end;
+    result := true;
+  finally
+    L.Free;
+  end;
+end;
+
+function PrFind(K: string): integer;
+var i: integer;
+begin
+  result := -1;
+  for i := 0 to PrN - 1 do
+    if PrKey[i] = K then begin
+      result := i;
+      exit;
+    end;
+end;
+
+// a key of the profile: our spot's own one first (you play each spot your way), else the one of all your recordings
+function PrIdx(K: string): integer;
+begin
+  result := -1;
+  if SpotPre <> '' then result := PrFind(SpotPre + K);
+  if result < 0 then result := PrFind(K);
+end;
+
+// the spot: the recorded one nearest to where we start (spots = "N x y radius" ...), within SPOT_NEAR - its section of
+// the profile is ours. None that near: all your recordings, round where we stand
+procedure PickSpot();
+var i, k, n, SX, SY, BestK, UX, UY: integer;
+  D, BestD: double;
+begin
+  SpotPre := '';
+  UX := User.X;
+  UY := User.Y;
+  SpotX := UX;
+  SpotY := UY;
+  SpotR := 900;
+  i := PrFind('spots');
+  BestK := -1;
+  BestD := 1.0E18;
+  if i >= 0 then begin
+    n := PrCnt[i] div 4;
+    for k := 0 to n - 1 do begin
+      SX := PrV[PrStart[i] + k * 4 + 1];
+      SY := PrV[PrStart[i] + k * 4 + 2];
+      D := Sqrt(1.0 * (SX - UX) * (SX - UX) + 1.0 * (SY - UY) * (SY - UY));
+      if D < BestD then begin
+        BestD := D;
+        BestK := k;
+      end;
+    end;
+  end;
+  if (BestK >= 0) and (BestD <= SPOT_NEAR) then begin
+    SpotPre := 's' + IntToStr(PrV[PrStart[i] + BestK * 4]) + '.';
+    SpotX := PrV[PrStart[i] + BestK * 4 + 1];
+    SpotY := PrV[PrStart[i] + BestK * 4 + 2];
+    SpotR := PrV[PrStart[i] + BestK * 4 + 3];
+    Engine.Msg('[NeuroFarm]', 'Your spot ' + IntToStr(PrV[PrStart[i] + BestK * 4]) + ' (' + IntToStr(Round(BestD)) +
+      ' from here): its own pauses and clicks', 0);
+  end else begin
+    i := PrFind('spot');
+    if i >= 0 then
+      if PrCnt[i] >= 3 then SpotR := PrV[PrStart[i] + 2];
+    if SpotR > 2500 then SpotR := 2500;
+    Engine.Msg('[NeuroFarm]', 'No recorded spot of yours near here: all your recordings, round where you stand', 128);
+  end;
+end;
+
+// a single setting of the profile (its first number)
+function PrOne(K: string; Def: integer): integer;
+var i: integer;
+begin
+  result := Def;
+  i := PrIdx(K);
+  if i >= 0 then
+    if PrCnt[i] > 0 then result := PrV[PrStart[i]];
+end;
+
+// one of your recorded values of K, +-JITTER % (none recorded: Def)
+function Mine(K: string; Def: integer): integer;
+var i, V, J: integer;
+begin
+  result := Def;
+  i := PrIdx(K);
+  if i < 0 then exit;
+  if PrCnt[i] = 0 then exit;
+  V := PrV[PrStart[i] + Random(PrCnt[i])];
+  J := Abs(V) * JITTER div 100;
+  if J > 0 then V := V + Random(2 * J + 1) - J;
+  result := V;
+end;
+
+// weight Idx (x1000) of the profile's list K (its last one past the end; no list: 1000 = all the same)
+function PrW(K: string; Idx: integer): integer;
+var i: integer;
+begin
+  result := 1000;
+  i := PrIdx(K);
+  if i < 0 then exit;
+  if PrCnt[i] = 0 then exit;
+  if Idx > PrCnt[i] - 1 then Idx := PrCnt[i] - 1;
+  result := PrV[PrStart[i] + Idx];
+  if result < 1 then result := 1;
+end;
+
+// a pause of yours (ms, never below 0)
+function MinePause(K: string; Def: integer): cardinal;
+var V: integer;
+begin
+  V := Mine(K, Def);
+  if V < 0 then V := 0;
+  result := cardinal(V);
+end;
+
+// ===================== the mobs =====================
+
+function NpcIdx(OID: integer): integer;
+var i: integer;
+begin
+  result := -1;
+  if OID = 0 then exit;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if NpcList(i).OID = OID then begin
+      result := i;
+      exit;
+    end;
+  end;
+end;
+
+// a mob of the spot we may take: alive, attackable, near the spot, not busy with somebody else
+function Takeable(i: integer; MyOID: integer): boolean;
+var X, Y, Atk: integer;
+  D: double;
+begin
+  result := false;
+  if NpcList(i).Dead then exit;
+  if not NpcList(i).Attackable then exit;
+  if (SkipOID <> 0) and (GetTickCount < SkipUntil) then
+    if NpcList(i).OID = SkipOID then exit;
+  Atk := NpcList(i).AtkOID;
+  if (Atk <> 0) and (Atk <> MyOID) then exit;
+  X := NpcList(i).X;
+  Y := NpcList(i).Y;
+  D := Sqrt(1.0 * (X - SpotX) * (X - SpotX) + 1.0 * (Y - SpotY) * (Y - SpotY));
+  result := D <= SpotR + 300;
+end;
+
+// where we look (a player's camera - the bot cannot know it): the way of our last run click (LOOK_MS), else the way
+// to our mob / the last one. False = nowhere known
+function LookDir(var LX, LY: double): boolean;
+var i, X, Y, UX, UY: integer;
+begin
+  result := false;
+  if (LookAt <> 0) and (GetTickCount - LookAt < LOOK_MS) and ((LookX <> 0) or (LookY <> 0)) then begin
+    LX := LookX;
+    LY := LookY;
+    result := true;
+    exit;
+  end;
+  i := NpcIdx(Tgt);
+  if i < 0 then i := NpcIdx(LastTgt);
+  if i < 0 then exit;
+  X := NpcList(i).X;
+  Y := NpcList(i).Y;
+  UX := User.X;
+  UY := User.Y;
+  LX := X - UX;
+  LY := Y - UY;
+  result := (LX <> 0) or (LY <> 0);
+end;
+
+// the next mob as you took them: a mob hitting us first; else drawn by your weights - how far off your look it is
+// (ang_w: in front much more often than behind) and its distance rank (rank_w: 0 = the nearest). Skip: that one is
+// left out (the mob we cast at now). 0 = none
+function ChooseMob(Skip: integer): integer;
+var i, j, n, R, MyOID, Atk, OID, X, Y, Z, TI, TD, UX, UY, B, Tot, Roll: integer;
+  Ix, Dx, Wt: array[0..63] of integer;
+  LX, LY, VX, VY, C, LL: double;
+  HasLook: boolean;
+begin
+  result := 0;
+  MyOID := User.OID;
+  n := 0;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if n >= 64 then break;
+    OID := NpcList(i).OID;
+    if OID = Skip then continue;
+    if not Takeable(i, MyOID) then continue;
+    Atk := NpcList(i).AtkOID;
+    if Atk = MyOID then begin
+      result := OID;
+      exit;
+    end;
+    X := NpcList(i).X;
+    Y := NpcList(i).Y;
+    Z := NpcList(i).Z;
+    Ix[n] := i;
+    Dx[n] := Round(User.DistTo(X, Y, Z));
+    n := n + 1;
+  end;
+  if n = 0 then exit;
+  for i := 1 to n - 1 do begin                 // nearest first
+    TI := Ix[i];
+    TD := Dx[i];
+    j := i - 1;
+    while j >= 0 do begin
+      if Dx[j] <= TD then break;
+      Ix[j + 1] := Ix[j];
+      Dx[j + 1] := Dx[j];
+      j := j - 1;
+    end;
+    Ix[j + 1] := TI;
+    Dx[j + 1] := TD;
+  end;
+  HasLook := LookDir(LX, LY);
+  UX := User.X;
+  UY := User.Y;
+  Tot := 0;
+  for R := 0 to n - 1 do begin
+    i := Ix[R];
+    X := NpcList(i).X;
+    Y := NpcList(i).Y;
+    Wt[R] := PrW('rank_w', R);
+    if HasLook then begin
+      VX := X - UX;
+      VY := Y - UY;
+      LL := Sqrt((LX * LX + LY * LY) * (VX * VX + VY * VY));
+      C := 1.0;
+      if LL > 0 then C := (LX * VX + LY * VY) / LL;
+      // the angle off the look in the buckets of neuro_learn.py: < 30, < 60, < 90, < 135 degrees, the rest
+      if C >= 0.866 then B := 0
+      else if C >= 0.5 then B := 1
+      else if C >= 0.0 then B := 2
+      else if C >= -0.707 then B := 3
+      else B := 4;
+      Wt[R] := Wt[R] * PrW('ang_w', B) div 1000;
+    end;
+    if Wt[R] < 1 then Wt[R] := 1;
+    Tot := Tot + Wt[R];
+  end;
+  Roll := Random(Tot);
+  for R := 0 to n - 1 do begin
+    if Roll < Wt[R] then begin
+      i := Ix[R];
+      result := NpcList(i).OID;
+      exit;
+    end;
+    Roll := Roll - Wt[R];
+  end;
+  i := Ix[0];
+  result := NpcList(i).OID;
+end;
+
+// ===================== runs =====================
+
+// a run click toward X, Y as you click: Frac > 0 - that % of the way (running on toward the next mob during a cast),
+// else your click distance ahead (not past the goal); your angle off the line; now and then twice to the same point
+procedure ClickToward(X, Y, Frac: integer);
+var UX, UY, UZ, L, PX, PY, Ang: integer;
+  D, A, CA, SA, DX, DY: double;
+begin
+  UX := User.X;
+  UY := User.Y;
+  UZ := User.Z;
+  DX := X - UX;
+  DY := Y - UY;
+  D := Sqrt(DX * DX + DY * DY);
+  if D < 1 then exit;
+  if Frac > 0 then L := Round(D * Frac / 100.0)
+  else begin
+    L := Mine('click_dist', 340);
+    if L > D then L := Round(D);
+  end;
+  if L < 60 then L := 60;
+  Ang := Mine('click_ang', 0);
+  if Ang > 120 then Ang := 120;
+  if Ang < -120 then Ang := -120;
+  A := Ang * 3.14159265 / 180.0;
+  CA := Cos(A);
+  SA := Sin(A);
+  PX := UX + Round((DX * CA - DY * SA) / D * L);
+  PY := UY + Round((DX * SA + DY * CA) / D * L);
+  LookX := PX - UX;                             // the camera looks the way we run
+  LookY := PY - UY;
+  LookAt := GetTickCount;
+  Engine.DMoveTo(PX, PY, UZ);
+  NlBotMove(PX, PY, UZ);
+  if Random(100) < DblPct then begin
+    Delay(80 + Random(170));
+    Engine.DMoveTo(PX, PY, UZ);
+    NlBotMove(PX, PY, UZ);
+  end;
+end;
+
+// no mob on the spot: a walk round it, a click of yours every your while
+procedure Roam(Tk: cardinal);
+var A, R: double;
+  X, Y: integer;
+begin
+  if Tk < MoveAt then exit;
+  A := Random(360) * 3.14159265 / 180.0;
+  R := Random(SpotR + 1);
+  X := SpotX + Round(Cos(A) * R);
+  Y := SpotY + Round(Sin(A) * R);
+  ClickToward(X, Y, 0);
+  MoveAt := Tk + MinePause('move_iv', 1600);
+end;
+
+// your chance (%) to run on toward the next mob during a cast, by its distance (runon_p: < 250 / < 400 / < 550 / < 700 /
+// farther); an older profile: the same move_cast_pct for all
+function RunOnPct(D: integer): integer;
+var B: integer;
+begin
+  if PrIdx('runon_p') < 0 then begin
+    result := MoveCastPct;
+    exit;
+  end;
+  if D < 250 then B := 0
+  else if D < 400 then B := 1
+  else if D < 550 then B := 2
+  else if D < 700 then B := 3
+  else B := 4;
+  result := PrW('runon_p', B);
+end;
+
+// ===================== the packet hooks: into the log (neuro_log.pas keeps numbers only there) =====================
+
+procedure OnCliPacket(ID1, ID2: Cardinal; Data: Pointer; Size: Word);
+begin
+  NlCli(ID1, ID2, Data, Size);
+end;
+
+procedure OnPacket(ID1, ID2: Cardinal; Data: Pointer; Size: Word);
+begin
+  NlSrv(ID1, ID2, Data, Size);
+end;
+
+// ===================== one tick =====================
+
+procedure Tick();
+var i, CL, X, Y, Z, D, N: integer;
+  Tk, P: cardinal;
+  Casting: boolean;
+begin
+  Tk := GetTickCount;
+  CL := User.Cast.EndTime;                      // ms left of our cast (0 = none)
+  Casting := CL > 0;
+  if Casting and (not CastSeen) then begin      // a cast began (it sees the mob)
+    CastSeen := true;
+    CantSeeTries := 0;
+    PreDecided := false;
+    PreDone := false;
+    LastHitAt := Tk;
+  end;
+  if (not Casting) and CastSeen then begin      // it ended: the next press a while of yours later
+    CastSeen := false;
+    P := MinePause('after_cast', 450);
+    PressAt := Tk + P;
+    NlNote('after_cast ' + IntToStr(P));
+  end;
+  // our mob died / went: the next one after your pause; not hit for long: another one
+  if Tgt <> 0 then begin
+    i := NpcIdx(Tgt);
+    if i < 0 then begin
+      Tgt := 0;
+      P := MinePause('kill_next', 300);
+      NextAt := Tk + P;
+      NlNote('kill_next ' + IntToStr(P) + ' (gone)');
+    end else if NpcList(i).Dead then begin
+      Tgt := 0;
+      P := MinePause('kill_next', 300);
+      NextAt := Tk + P;
+      NlNote('kill_next ' + IntToStr(P));
+    end else if Tk - LastHitAt > STUCK_MS then begin
+      Engine.Msg('[NeuroFarm]', 'not hit for ' + IntToStr(STUCK_MS div 1000) + ' s - another mob', 0);
+      Tgt := 0;
+      NextAt := Tk;
+    end;
+  end;
+  // "Cannot see target.": the mob is behind something. Your way (cantsee_next / cantsee_move_pct); the SEE_TRIES-th
+  // time - another mob
+  N := NlCantSeeCount();
+  if N <> CantSeeSeen then begin
+    CantSeeSeen := N;
+    i := NpcIdx(Tgt);
+    if (Tgt <> 0) and (i >= 0) and (not Casting) then begin
+      CantSeeTries := CantSeeTries + 1;
+      if CantSeeTries >= SEE_TRIES then begin
+        NlNote('cannot see ' + IntToStr(CantSeeTries) + 'x - another mob');
+        SkipOID := Tgt;
+        SkipUntil := Tk + SKIP_MS;
+        Tgt := 0;
+        NextAt := Tk + MinePause('kill_next', 300);
+        exit;
+      end;
+      // as you do: running already - just the skill again after your pause (you mostly did not click); standing (or
+      // now and then, as often as you clicked) - a run click to it first
+      P := MinePause('cantsee_next', 2500);
+      PressAt := Tk + P;
+      if (not User.Moved) or (Random(100) < CsMovePct) then begin
+        X := NpcList(i).X;
+        Y := NpcList(i).Y;
+        ClickToward(X, Y, 0);
+        MoveAt := Tk + MinePause('move_iv', 1600);
+        NlNote('cannot see - run to it, again in ' + IntToStr(P));
+      end else NlNote('cannot see - again in ' + IntToStr(P));
+      exit;
+    end;
+  end;
+  // casting: nothing pressed; now and then you run on toward the next mob while the spell flies
+  if Casting then begin
+    if not PreDecided then begin
+      PreDecided := true;
+      PreLeft := Mine('move_cast_left', 400);
+    end;
+    // the next mob picked at your moment of the cast; run on toward it as you do: the farther it is, the likelier,
+    // that share of the way. It is the next one taken (you run on to the mob you mean to take)
+    if (not PreDone) and (CL <= PreLeft) then begin
+      PreDone := true;
+      N := ChooseMob(Tgt);
+      i := NpcIdx(N);
+      if i >= 0 then begin
+        NextPick := N;
+        X := NpcList(i).X;
+        Y := NpcList(i).Y;
+        Z := NpcList(i).Z;
+        D := Round(User.DistTo(X, Y, Z));
+        if Random(100) < RunOnPct(D) then begin
+          ClickToward(X, Y, Mine('runon_frac', 55));
+          MoveAt := Tk + MinePause('move_iv', 1600);
+          NlNote('run on ' + IntToStr(D));
+        end;
+      end;
+    end;
+    exit;
+  end;
+  // no mob: the next one after your pause (none on the spot: a walk round it)
+  if Tgt = 0 then begin
+    if Tk < NextAt then exit;
+    N := 0;
+    i := NpcIdx(NextPick);
+    if i >= 0 then
+      if Takeable(i, User.OID) then N := NextPick;
+    NextPick := 0;
+    if N = 0 then N := ChooseMob(0);
+    if N = 0 then begin
+      Roam(Tk);
+      exit;
+    end;
+    Engine.SetTarget(N);
+    NlBotTarget(N);
+    CantSeeTries := 0;
+    Tgt := N;
+    LastTgt := N;
+    LastHitAt := Tk;
+    P := MinePause('tgt_skill', 230);
+    PressAt := Tk + P;
+    NlNote('tgt_skill ' + IntToStr(P));
+    exit;
+  end;
+  if Tk < PressAt then exit;
+  i := NpcIdx(Tgt);
+  if i < 0 then exit;
+  X := NpcList(i).X;
+  Y := NpcList(i).Y;
+  Z := NpcList(i).Z;
+  D := Round(User.DistTo(X, Y, Z));
+  // in your reach: the skill (no cast from it: again a moment later); too far: your run clicks toward it
+  if D <= Reach + REACH_ADD then begin
+    // pressed a moment ago and the game runs us in to the mob: no second press (you would not either)
+    if (LastPressAt <> 0) and (Tk - LastPressAt < RUNIN_MS) and User.Moved then exit;
+    Engine.DUseSkill(SkillID, false, false);
+    NlBotSkill(SkillID);
+    LastPressAt := Tk;
+    PressAt := Tk + RETRY_MS;
+    exit;
+  end;
+  if Tk >= MoveAt then begin
+    ClickToward(X, Y, 0);
+    MoveAt := Tk + MinePause('move_iv', 1600);
+  end;
+end;
+
+var
+  ProfPath: string;
+
+begin
+  Randomize;
+  while User.Name = '' do Delay(500);
+  ProfPath := Script.Path + 'profile_' + User.Name + '.txt';
+  Running := LoadProfile(ProfPath);
+  if not Running then
+    Engine.Msg('[NeuroFarm]', 'No ' + ProfPath + ': record yourself with neuro_rec.txt, then run neuro_learn.py', 255)
+  else begin
+    PickSpot();
+    SkillID := PrOne('skill', 0);
+    Reach := PrOne('range', 600);
+    MoveCastPct := PrOne('move_cast_pct', 0);
+    DblPct := PrOne('dbl_pct', 0);
+    CsMovePct := PrOne('cantsee_move_pct', 50);
+    if SkillID = 0 then begin
+      Engine.Msg('[NeuroFarm]', 'The profile has no skill: record a fight first', 255);
+      Running := false;
+    end else
+      Engine.Msg('[NeuroFarm]', 'Started like ' + User.Name + ': skill ' + IntToStr(SkillID) + ', reach ' + IntToStr(Reach) +
+        ', spot ' + IntToStr(SpotX) + ',' + IntToStr(SpotY) + ' r ' + IntToStr(SpotR) + ' (' + IntToStr(PrVN) + ' values of yours)', 0);
+  end;
+  if Running then begin
+    Engine.SendActID(2);                        // the packet hooks on: the client's packets as they go (the checks)
+    NlStart(User.Name);
+    CantSeeSeen := NlCantSeeCount();
+  end;
+  while Running and Delay(TICK_MS) do begin
+    NlTick();
+    if User.Dead then begin
+      Engine.Msg('[NeuroFarm]', 'Dead - the test stopped', 255);
+      Running := false;
+    end else if User.HP < HP_STOP then begin
+      Engine.Msg('[NeuroFarm]', 'HP below ' + IntToStr(HP_STOP) + ' % - the test stopped (no potions in it yet)', 255);
+      Running := false;
+    end else Tick();
+  end;
+  NlStop();
+end.
