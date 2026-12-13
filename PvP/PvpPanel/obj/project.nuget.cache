@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "dgSpecHash": "NIEiYFcejG0=",
+  "success": true,
+  "projectFilePath": "C:\\games\\andruxa\\Library\\PvP\\PvpPanel\\PvpPanel.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\ibzpc\\.nuget\\packages\\microsoft.net.illink.tasks\\10.0.5\\microsoft.net.illink.tasks.10.0.5.nupkg.sha512",
+    "C:\\Users\\ibzpc\\.nuget\\packages\\microsoft.web.webview2\\1.0.4314.35\\microsoft.web.webview2.1.0.4314.35.nupkg.sha512",
+    "C:\\Users\\ibzpc\\.nuget\\packages\\microsoft.netcore.app.runtime.win-x64\\10.0.5\\microsoft.netcore.app.runtime.win-x64.10.0.5.nupkg.sha512",
+    "C:\\Users\\ibzpc\\.nuget\\packages\\microsoft.windowsdesktop.app.runtime.win-x64\\10.0.5\\microsoft.windowsdesktop.app.runtime.win-x64.10.0.5.nupkg.sha512",
+    "C:\\Users\\ibzpc\\.nuget\\packages\\microsoft.aspnetcore.app.runtime.win-x64\\10.0.5\\microsoft.aspnetcore.app.runtime.win-x64.10.0.5.nupkg.sha512"
+  ],
+  "logs": []
+}
