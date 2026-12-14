@@ -1,5 +1,5 @@
 # PvePanel settings of botSlayer - written by the panel (pve.html); pve.txt reads them all the time
-run=1
+run=0
 run_id=1797143057532
 grid=parnasus_kindered_last_.navgrid
 grid_ver=1797130766281
