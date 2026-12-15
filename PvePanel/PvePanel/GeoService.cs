@@ -331,6 +331,16 @@ namespace PvePanel
                                 if (nx2 >= 0 && ny2 >= 0 && nx2 < w && ny2 < h) corr[ny2 * w + nx2] = true;
                             }
                     }
+                    // a free bubble round the character: the window lags behind him (re-anchors at 2600),
+                    // and a fight / a knockback takes him off the thin corridor - wherever he actually
+                    // stands must stay walkable, or he is stranded in red between two windows
+                    for (int dy = -48; dy <= 48; dy++)
+                        for (int dx = -48; dx <= 48; dx++)
+                        {
+                            if (dx * dx + dy * dy > 48 * 48) continue;
+                            int nx2 = ccx + dx, ny2 = ccy + dy;
+                            if (nx2 >= 0 && ny2 >= 0 && nx2 < w && ny2 < h) corr[ny2 * w + nx2] = true;
+                        }
                 }
             }
             var row = new char[w + 2];
