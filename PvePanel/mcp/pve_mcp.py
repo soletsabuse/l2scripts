@@ -67,6 +67,24 @@ TOOLS = [
                         "required": ["char", "key", "value"]},
     },
     {
+        "name": "pve_windows",
+        "description": ("The Adrenaline GAME WINDOWS as the window agent reports them (hwnd, nick, in-game "
+                        "status, whether pve.txt runs there). Needs winagent.txt running in ONE window; "
+                        "'no agent' means it is not. Use the hwnd with pve_script."),
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "pve_script",
+        "description": ("Load / unload the farm script in a game window (by hwnd from pve_windows). "
+                        "action 'start' = load pve.txt into that window's script engine and run it; "
+                        "action 'stop' = stop and unload it. This is the script itself - starting / pausing "
+                        "the FARM of a loaded script is pve_ctl 'run 1' / 'run 0'. Takes a few seconds; "
+                        "re-check pve_windows / pve_chars after."),
+        "inputSchema": {"type": "object", "properties": {"hwnd": {"type": "integer"},
+                                                           "action": {"type": "string", "enum": ["start", "stop"]}},
+                        "required": ["hwnd", "action"]},
+    },
+    {
         "name": "pve_geo_window",
         "description": ("A walkability window cut from the PTS geodata around a point: rows of '.' (walk), "
                         "',' (seen only), '#' (wall). For route sanity checks. half <= 8000."),
@@ -104,6 +122,19 @@ def call(name, a):
             lines.append(a["key"] + "=" + a["value"])
         http("PUT", "/api/file?name=" + urllib.parse.quote(fn), "\r\n".join(lines) + "\r\n")
         return json.dumps({"ok": True, "replaced": hit})
+    if name == "pve_windows":
+        try:
+            out = http("GET", "/api/windows")
+        except Exception as e:
+            return "no agent (winagent.txt is not running in any window): " + str(e)
+        return out if out.strip() else "no agent (winagent.txt is not running in any window)"
+    if name == "pve_script":
+        act = a["action"]
+        if act not in ("start", "stop"):
+            raise ValueError("action must be start or stop")
+        import time
+        cmd = "%d|%s|%d" % (int(time.time() * 1000), act, int(a["hwnd"]))
+        return http("PUT", "/api/wincmd", cmd)
     if name == "pve_geo_window":
         q = "x=%d&y=%d&z=%s&half=%d&slope=40" % (a["x"], a["y"], str(a.get("z", "auto")), a.get("half", 2000))
         return http("GET", "/api/geowin?" + q)

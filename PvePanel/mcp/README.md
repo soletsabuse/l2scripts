@@ -22,6 +22,8 @@ transport stdio.
 | `pve_get_file(name)` | read a config entity (`<char>.pve`, `flow-*.pve`, `preset-*.pve`, `ways.pve`) |
 | `pve_put_file(name, text)` | write one back whole (the bots re-read within 3 s) |
 | `pve_set_key(char, key, value)` | patch one key of a char's settings safely |
+| `pve_windows` | the Adrenaline game windows (hwnd, nick, script on/off) — needs winagent.txt in one window |
+| `pve_script(hwnd, action)` | `start` = load pve.txt into that window and run it; `stop` = stop and unload |
 | `pve_geo_window(x, y, z?, half?)` | a geodata walkability window around a point |
 
 ## The shepherd pattern
