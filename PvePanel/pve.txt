@@ -380,6 +380,8 @@ var
   GeoZAt: cardinal;                         // the z off the window's floor since (0 = not): a flicker is no re-ask
   GeoDPrev: integer;                        // look-ahead: the dist from the window's center a moment ago
   GeoLookAt: cardinal;                      // ... measured then (sustained outward run = ask early)
+  JumpX, JumpY: integer;                    // the jump watch: the position a service pass ago
+  JumpAt: cardinal;                         // ... a move no run explains = dragged / teleported -> re-plan
   PullMassAt: cardinal;                     // the mass taunt last cast at (its own PULL_AGGRO_MS spacing)
   MassWarned: boolean;                      // "no such mass skill" said once
   PkFOID, PkFX, PkFY: array[0..199] of integer;  // smart pull: the free mobs of this tick (oid, x, y)
@@ -856,6 +858,9 @@ begin
   GeoZAt := 0;
   GeoDPrev := 0;
   GeoLookAt := 0;
+  JumpX := 0;
+  JumpY := 0;
+  JumpAt := 0;
   HaveRet := false;
   GeoSeq := '';
   GeoLoadedSeq := '';
@@ -2781,6 +2786,38 @@ begin
   end;
 end;
 
+// moved from OUTSIDE (dragged by hand, a game teleport we did not make): a jump no run explains -
+// everything re-plans from the new spot at once: the clicks, the target, a fresh geo window.
+// Without this he kept walking the OLD plan after being moved
+procedure JumpTick();
+var UX, UY: integer;
+  Ms: cardinal;
+  Thr: double;
+begin
+  UX := User.X;
+  UY := User.Y;
+  if JumpAt <> 0 then begin
+    Ms := GetTickCount - JumpAt;
+    if Ms < 1500 then begin
+      Thr := 800.0 + 0.4 * Ms;             // the fastest run covers ~0.35 units/ms - anything above is a jump
+      if (0.0 + UX - JumpX) * (UX - JumpX) + (0.0 + UY - JumpY) * (UY - JumpY) > Thr * Thr then begin
+        Say('[Nav]', 'Moved from outside - re-planning from here', 0);
+        NavStepReset();
+        CurTarget := 0;
+        ApprOID := 0;
+        RoamOn := false;
+        if EffGeo() then begin
+          GeoSeq := '';                    // a fresh window round the new spot right away
+          GeoLoadedSeq := '';
+        end;
+      end;
+    end;
+  end;
+  JumpX := UX;
+  JumpY := UY;
+  JumpAt := GetTickCount;
+end;
+
 // an outside controller / the AI: cfg\<tag>.cmd = "<seq>|<command>", one line, done once per seq;
 // the answer lands in the state json ("ctl"). The command itself runs in FlowCtl (the farm's turn)
 procedure CtlTick();
@@ -2825,6 +2862,7 @@ begin
     Inc(SoftErr);
   end;
   CtlTick();                         // the outside controller's command file (run by the flow's tick)
+  JumpTick();                        // dragged / teleported from outside: re-plan from the new spot
   if GetTickCount - LiveAt >= LIVE_MS then begin
     LiveAt := GetTickCount;
     try
