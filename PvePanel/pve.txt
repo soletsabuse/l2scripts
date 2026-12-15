@@ -663,6 +663,7 @@ begin
   n := 0;
   for i := 0 to CharList.Count - 1 do begin
     if i >= CharList.Count then break;
+    if CharList(i) = nil then continue;
     if CharList(i).OID = User.OID then continue;
     PX := CharList(i).X;
     PY := CharList(i).Y;
@@ -1521,6 +1522,9 @@ var OID: integer;
   N: string;
 begin
   result := true;
+  // the list shrinks in the bot's thread while we look: a stale / freed item is "ignored"
+  if (i < 0) or (i >= NpcList.Count) then exit;
+  if NpcList(i) = nil then exit;
   OID := NpcList(i).OID;
   if IsOurPet(OID) then exit;
   if NpcList(i).IsPet then exit;
@@ -2008,6 +2012,7 @@ begin
   result := -1;
   for i := 0 to CharList.Count - 1 do begin
     if i >= CharList.Count then break;
+    if CharList(i) = nil then continue;
     if CharList(i).Name <> Sender then continue;
     if CharList(i).IsMember then begin
       result := -2;
@@ -2021,6 +2026,7 @@ begin
   end;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if NpcList(i).Name = Sender then begin
       result := -2;
       exit;
@@ -4910,6 +4916,7 @@ begin
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
     if M > 199 then break;
+    if NpcList(i) = nil then continue;
     if not Takeable(i) then continue;
     if IsOnUs(i) then continue;
     if NpcList(i).OID = Exclude then continue;
@@ -4945,6 +4952,7 @@ begin
   result := 0;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if not Takeable(i) then continue;
     if IsOnUs(i) then continue;
     NX := NpcList(i).X;
@@ -5211,6 +5219,7 @@ begin
   n := 0;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if not IsOnUs(i) then continue;
     NX := NpcList(i).X;
     NY := NpcList(i).Y;
@@ -5516,6 +5525,7 @@ begin
   result := false;
   for i := 0 to CharList.Count - 1 do begin
     if i >= CharList.Count then break;
+    if CharList(i) = nil then continue;
     if CharList(i).OID = User.OID then continue;
     if CharList(i).IsMember then continue;
     PX := CharList(i).X;
@@ -5534,6 +5544,7 @@ begin
   result := false;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if Takeable(i) then begin
       result := true;
       exit;
