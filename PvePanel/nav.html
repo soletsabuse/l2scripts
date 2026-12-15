@@ -266,6 +266,7 @@
   <div class="grp seg">
     <button id="zoneBtn" class="primary" data-ic="area" title="THE quick way: a fresh zone_<nick> map, you click the corners of the farm zone (Enter closes), it saves itself and the character farms it with the geodata movement. Works right over the Geo view too">Farm zone</button>
     <button data-tool="room" data-ic="room">Room</button>
+    <button data-tool="farea" data-ic="room">F-area</button>
     <button data-tool="area" data-ic="area" title="Farm area: click the corners of a polygon, Enter or the first corner closes it - the INSIDE becomes Walkable cells. That is the boundary for the geodata movement: rough is fine, the geodata brings the precision">Area</button>
     <button data-tool="spot" data-ic="star">Spot</button>
     <button data-tool="safe" data-ic="shield">Safe</button>
@@ -391,6 +392,7 @@ const TOOLS = {
   fill: ['fill', 'Fill', 'Click inside a closed shape to flood it with the chosen colour, like in Paint. With "Stop at run lines" the run lines work as walls.'],
   route: ['route', 'Route A→B', 'Click A, then B: the orange line is exactly how the bot will run it.'],
   room: ['room', 'Room', 'Click the corners; Enter or a click on the first corner closes it, Esc cancels, Backspace removes the last corner. Drag a corner to move it. Room settings — the panel on the right.'],
+  farea: ['room', 'Farm area', 'A NUMBERED farm polygon for the flows (do=area 0/1/… or "area next"): click the corners, Enter / the first corner closes it. Click inside one to select, Delete removes it, drag a corner to move. The number = the draw order.'],
   area: ['area', 'Farm area', 'Click the corners; Enter or a click on the first corner closes the polygon and fills its INSIDE with Walkable cells — the farm boundary for the geodata movement. Rough is fine: the geodata brings the precision. Esc cancels, Backspace removes the last corner.'],
   spot: ['star', 'Farm spot', 'Click to place, drag the star to move. Coordinates and rooms — the panel on the right.'],
   safe: ['shield', 'Safe point', 'Click to place, drag to move.'],
@@ -412,6 +414,7 @@ let railDraw = null;                               // a rail being drawn
 let ptDrag = null;                                 // a farm spot / the safe point / an own node being dragged
 let bans = [];                                     // graph nodes removed ("X x y"): none is built there
 let rooms = [], spots = [], safe = null, roomDraw = null, roomDrag = null, selRoom = -1;   // map extras
+let fareas = [], fareaDraw = null, fareaDrag = null, selFarea = -1;   // farm areas (A lines): numbered polygons the flows farm by
 let areaDraw = null;                       // the farm-area polygon being clicked (tool Area)
 let zoneForTag = '';                       // one-click farm zone: the closed Area saves itself as zone_<tag> and binds
 const ROOM_COL = ['#ffd166', '#5ee6ff', '#ff9f1c', '#c792ea', '#3ddc84', '#ff5d6c', '#4fb3ff', '#f78fb3'];
@@ -720,6 +723,7 @@ function clearAll() {
   zone = null; strokes = []; seeds = []; grid = null; graph = null; gridImg = null; leak = null;
   rooms = []; spots = []; safe = null; unodes = []; bans = []; rails = [];
   railDraw = null; roomDraw = null; roomDrag = null; ptDrag = null; selRoom = -1; route = { a: null, b: null, path: null };
+  fareas = []; fareaDraw = null; fareaDrag = null; selFarea = -1;
   roomsUi(); draw(); dirty();
   $('info').innerHTML = 'The map is cleared (the settings stay). Open / drop a new <b>.navtrace</b>, paint <b>Walkable</b> on it (<b>Fill</b> stops at its lines), <b>Rebuild</b> and <b>Save</b>.';
   if (cfgOpen()) cfgUi();
@@ -888,8 +892,12 @@ function parseFile(text, name) {
     }
     if (g) { snapshot(); grid = g; gridImg = null; graph = null; $('cell').value = g.cell; fname = name.replace(/\.\w+$/, '');
       rooms = []; spots = []; safe = null; unodes = []; bans = []; rails = []; railDraw = null; cfg = {}; cfgExtra = []; setClean();
+      fareas = []; fareaDraw = null; selFarea = -1;
       for (const line of text.split(/\r?\n/)) {
         if (line.startsWith('K ')) cfgParse(line);
+        else if (line.startsWith('A ')) { const f = line.trim().split(/\s+/), pts = [];
+          for (let i = 1; i + 1 < f.length; i += 2) pts.push([+f[i], +f[i + 1]]);
+          if (pts.length >= 3) fareas.push({ pts }); }
         else if (line.startsWith('Q ')) { const f = line.trim().split(/\s+/), pts = [];
           for (let i = 5; i + 1 < f.length; i += 2) pts.push([+f[i], +f[i + 1]]);
           rooms.push({ name: f[1], min: +f[2] || 4, mode: f[3] || 'PACK', prio: +f[4] || 1, pts }); }
@@ -934,6 +942,8 @@ function gridText() {
   L.push(...cfgLines());
   for (const r of rooms) if (r.pts.length >= 3)
     L.push('Q ' + r.name.replace(/\s+/g, '_') + ' ' + r.min + ' ' + r.mode + ' ' + r.prio + ' ' + r.pts.map(p => Math.round(p[0]) + ' ' + Math.round(p[1])).join(' '));
+  for (const a of fareas)
+    L.push('A ' + a.pts.map(p => Math.round(p[0]) + ' ' + Math.round(p[1])).join(' '));
   for (const p of spots) L.push('F ' + Math.round(p.x) + ' ' + Math.round(p.y) + ' ' + (p.z || 0) + (p.room ? ' ' + p.room : ''));
   if (safe) L.push('S ' + Math.round(safe.x) + ' ' + Math.round(safe.y) + ' ' + (safe.z || 0));
   for (const l of nl) L.push(l);
@@ -1119,6 +1129,20 @@ function roomVertexAt(p) { const R = 8 / scale;
   for (let i = rooms.length - 1; i >= 0; i--) for (let k = 0; k < rooms[i].pts.length; k++)
     if (dist(p, rooms[i].pts[k]) < R) return [i, k];
   return null; }
+function fareaVertexAt(p) { const R = 8 / scale;
+  for (let i = fareas.length - 1; i >= 0; i--) for (let k = 0; k < fareas[i].pts.length; k++)
+    if (dist(p, fareas[i].pts[k]) < R) return [i, k];
+  return null; }
+function ptInPoly(p, pts) { let r = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++)
+    if ((pts[i][1] > p[1]) !== (pts[j][1] > p[1]) && p[0] < (pts[j][0] - pts[i][0]) * (p[1] - pts[i][1]) / (pts[j][1] - pts[i][1]) + pts[i][0]) r = !r;
+  return r; }
+function closeFarea() {
+  if (!fareaDraw || fareaDraw.pts.length < 3) { fareaDraw = null; draw(); return; }
+  fareas.push({ pts: fareaDraw.pts });
+  selFarea = fareas.length - 1; fareaDraw = null; dirty(); draw();
+  toast('Farm area ' + selFarea + ' — the flows pick it as "area ' + selFarea + '" (or walk them all with "area next")');
+}
 
 // ===== settings of the farm script: "K key value" lines of the .navgrid (spot_farm_pack_nav.pas, PkSetting) =====
 // cfg: field id -> text ('' / missing = the library default); list fields -> arrays of rows
@@ -2018,6 +2042,17 @@ function drawNow() {
     const cxr = r.pts.reduce((a, p) => a + p[0], 0) / r.pts.length, cyr = r.pts.reduce((a, p) => a + p[1], 0) / r.pts.length;
     ctx.font = 'bold 13px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.fillStyle = col;
     const lbl = r.name + ' · ' + r.min + ' · ' + r.mode; ctx.strokeText(lbl, sx(cxr) - 20, sy(cyr)); ctx.fillText(lbl, sx(cxr) - 20, sy(cyr)); });
+  // farm areas (A lines): orange numbered polygons - the flows pick them as "area N"
+  fareas.forEach((a, i) => {
+    path(a.pts); ctx.closePath(); ctx.globalAlpha = i === selFarea ? .25 : .12; ctx.fillStyle = '#ff9f1c'; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.lineWidth = i === selFarea ? 3 : 1.8; ctx.strokeStyle = '#ff9f1c'; ctx.stroke();
+    if (tool === 'farea') { ctx.fillStyle = '#ff9f1c'; for (const p of a.pts) ctx.fillRect(sx(p[0]) - 3, sy(p[1]) - 3, 6, 6); }
+    const cxa = a.pts.reduce((q, p) => q + p[0], 0) / a.pts.length, cya = a.pts.reduce((q, p) => q + p[1], 0) / a.pts.length;
+    ctx.font = 'bold 22px system-ui'; ctx.lineWidth = 4; ctx.strokeStyle = '#000'; ctx.fillStyle = '#ffb703';
+    ctx.strokeText(String(i), sx(cxa) - 6, sy(cya) + 8); ctx.fillText(String(i), sx(cxa) - 6, sy(cya) + 8);
+  });
+  if (fareaDraw) { ctx.setLineDash([6, 4]); ctx.strokeStyle = '#ff9f1c'; ctx.lineWidth = 2;
+    path(fareaDraw.cursor ? [...fareaDraw.pts, fareaDraw.cursor] : fareaDraw.pts); ctx.stroke(); ctx.setLineDash([]); }
   if (roomDraw) { ctx.setLineDash([6, 4]); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
     path(roomDraw.cursor ? [...roomDraw.pts, roomDraw.cursor] : roomDraw.pts); ctx.stroke(); ctx.setLineDash([]); }
   if (areaDraw) { ctx.setLineDash([6, 4]); ctx.strokeStyle = '#41d6a5'; ctx.lineWidth = 2;
@@ -2061,7 +2096,7 @@ function finishRail() {
   } else if (d) toast('A rail needs at least 2 points');
   regen();
 }
-function setTool(t) { if (t !== 'room') roomDraw = null; if (t !== 'area') areaDraw = null; if (t !== 'rail' && railDraw) finishRail();
+function setTool(t) { if (t !== 'room') roomDraw = null; if (t !== 'area') areaDraw = null; if (t !== 'farea') { fareaDraw = null; selFarea = -1; } if (t !== 'rail' && railDraw) finishRail();
   tool = t; document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   const m = TOOLS[t]; $('toolName').innerHTML = icon(m[0]) + m[1]; $('toolHint').textContent = m[2];
   $('optBrush').style.display = t === 'brush' ? '' : 'none'; $('optFill').style.display = t === 'fill' ? '' : 'none'; layoutTop();
@@ -2084,6 +2119,14 @@ cv.addEventListener('mousedown', e => {
       roomDraw.pts.push([Math.round(p[0]), Math.round(p[1])]); draw(); return; }
     const hv = roomVertexAt(p); if (hv) { roomDrag = hv; selRoom = hv[0]; roomsUi(); return; }
     roomDraw = { pts: [[Math.round(p[0]), Math.round(p[1])]], cursor: null }; draw(); return;
+  }
+  if (tool === 'farea') {
+    if (fareaDraw) { if (fareaDraw.pts.length >= 3 && dist(p, fareaDraw.pts[0]) < 10 / scale) { closeFarea(); return; }
+      fareaDraw.pts.push([Math.round(p[0]), Math.round(p[1])]); draw(); return; }
+    const hv = fareaVertexAt(p); if (hv) { fareaDrag = hv; selFarea = hv[0]; draw(); return; }
+    const ins = fareas.findIndex(a => ptInPoly(p, a.pts));
+    if (ins >= 0) { selFarea = ins; toast('Farm area ' + ins + ' selected — Delete removes it'); draw(); return; }
+    fareaDraw = { pts: [[Math.round(p[0]), Math.round(p[1])]], cursor: null }; selFarea = -1; draw(); return;
   }
   if (tool === 'area') {
     if (areaDraw) { if (areaDraw.pts.length >= 3 && dist(p, areaDraw.pts[0]) < 10 / scale) { closeArea(); return; }
@@ -2128,6 +2171,7 @@ window.addEventListener('mousemove', e => {
   if (pan) { ox = pan.ox + e.clientX - pan.x; oy = pan.oy + e.clientY - pan.y; draw(); levelsSoon(); return; }
   if (painting) paint([wx(mouse[0]), wy(mouse[1])]);
   if (roomDrag) rooms[roomDrag[0]].pts[roomDrag[1]] = [Math.round(wx(mouse[0])), Math.round(wy(mouse[1]))];
+  if (fareaDrag) fareas[fareaDrag[0]].pts[fareaDrag[1]] = [Math.round(wx(mouse[0])), Math.round(wy(mouse[1]))];
   if (ptDrag) { const X = Math.round(wx(mouse[0])), Y = Math.round(wy(mouse[1]));
     if (ptDrag.kind === 'spot') { spots[ptDrag.k].x = X; spots[ptDrag.k].y = Y; }
     else if (ptDrag.kind === 'safe') { safe.x = X; safe.y = Y; }
@@ -2135,10 +2179,11 @@ window.addEventListener('mousemove', e => {
     else unodes[ptDrag.k] = [X, Y]; }
   if (roomDraw) roomDraw.cursor = [wx(mouse[0]), wy(mouse[1])];
   if (areaDraw) areaDraw.cursor = [wx(mouse[0]), wy(mouse[1])];
+  if (fareaDraw) fareaDraw.cursor = [wx(mouse[0]), wy(mouse[1])];
   if (railDraw) railDraw.cursor = [wx(mouse[0]), wy(mouse[1])];
   draw();
 });
-window.addEventListener('mouseup', () => { if (painting) { paintLast = null; infoLine(); dirty(); } pan = null; painting = false; roomDrag = null;
+window.addEventListener('mouseup', () => { if (painting) { paintLast = null; infoLine(); dirty(); } pan = null; painting = false; roomDrag = null; if (fareaDrag) { fareaDrag = null; dirty(); }
   if (ptDrag) { const d = ptDrag, k = d.kind; ptDrag = null;
     if (k === 'rail') { rails[d.i] = railSplit(rails[d.i]); regen(); }
     else if (k === 'node') regen(); else { roomsUi(); draw(); } } });
@@ -2163,6 +2208,12 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Enter' && roomDraw) closeRoom();
   if (e.key === 'Escape' && roomDraw) { roomDraw = null; draw(); }
   if (e.key === 'Backspace' && roomDraw && roomDraw.pts.length > 1) { roomDraw.pts.pop(); draw(); e.preventDefault(); }
+  if (e.key === 'Enter' && fareaDraw) closeFarea();
+  if (e.key === 'Escape' && fareaDraw) { fareaDraw = null; draw(); }
+  if (e.key === 'Backspace' && fareaDraw && fareaDraw.pts.length > 1) { fareaDraw.pts.pop(); draw(); e.preventDefault(); }
+  if ((e.key === 'Delete' || (e.key === 'Backspace' && !fareaDraw)) && tool === 'farea' && selFarea >= 0) {
+    fareas.splice(selFarea, 1); selFarea = -1; dirty(); draw(); toast('Farm area removed — the ones after it move up a number'); e.preventDefault();
+  }
   if (e.key === 'Enter' && areaDraw) closeArea();
   if (e.key === 'Escape' && areaDraw) { areaDraw = null; draw(); }
   if (e.key === 'Backspace' && areaDraw && areaDraw.pts.length > 1) { areaDraw.pts.pop(); draw(); e.preventDefault(); }

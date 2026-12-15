@@ -263,6 +263,9 @@
 
   /* ===== mobs ===== */
   table.mobs { width: 100%; border-collapse: collapse; }
+  table.mobs tr.dragging { opacity: .45; }
+  table.mobs tr.drop td { border-top: 2px solid var(--accent); }
+  table.mobs tr[draggable] { cursor: grab; }
   table.mobs th { position: sticky; top: 0; background: var(--panel); text-align: left; font-size: 10.5px; color: var(--dim); text-transform: uppercase;
     letter-spacing: .07em; padding: 6px 8px; border-bottom: 1px solid var(--line); font-weight: 600; }
   table.mobs td { padding: 5px 8px; border-bottom: 1px solid #1a1f29; }
@@ -1483,34 +1486,52 @@ $('mobAddBtn').onclick = () => {
   if (m) { if (nm) m.name = nm; } else cfg.mobs.push({ id, prio: 1, name: nm });
   $('mobAddId').value = ''; $('mobAddName').value = ''; scheduleSave(); renderMobs(); renderTop();
 };
+let dragMI = -1;
 function renderMobs(soft) {
   const tb = $('mobsBody'), s = ST(), near = new Map(((s && s.mobs) || []).map(k => [k[0], k]));
   if (soft && document.activeElement && tb.contains(document.activeElement)) return;
-  const rows = new Map();
-  for (const m of cfg.mobs) rows.set(m.id, { id: m.id, name: m.name, prio: m.prio });
-  for (const [id, k] of near) { const r = rows.get(id); if (r) { if (!r.name) r.name = k[1]; } else rows.set(id, { id, name: k[1], prio: 3 }); }
   const f = $('mobFilter').value.trim().toLowerCase(), listed = $('mobListed').checked;
-  const list = [...rows.values()].filter(r => (!f || (r.name || '').toLowerCase().includes(f) || String(r.id) === f) && (!listed || cfg.mobs.some(m => m.id === r.id && m.prio !== 3)))
-    .sort((a, b) => a.prio - b.prio || (near.has(b.id) - near.has(a.id)) || (a.name || '').localeCompare(b.name || ''));
+  const match = r => !f || (r.name || '').toLowerCase().includes(f) || String(r.id) === f;
+  // a mob touched by hand stays FOREVER (its own drag order first), then the unlisted ones around
+  const list = [];
+  cfg.mobs.forEach((m, mi) => { const r = { id: m.id, name: m.name || (near.get(m.id) || [])[1], prio: m.prio, mi }; if (match(r)) list.push(r); });
+  if (!listed) for (const [id, k] of near) if (!cfg.mobs.some(m => m.id === id)) { const r = { id, name: k[1], prio: 3, mi: -1 }; if (match(r)) list.push(r); }
   tb.textContent = '';
   $('mobsEmpty').hidden = list.length > 0;
   for (const r of list) {
     const k = near.get(r.id);
     const seg = el('div', { class: 'seg prio5' });
     for (const [p, t] of PRIOS) seg.append(el('button', { class: 'p' + p + (r.prio === p ? ' on' : ''), text: t, onclick: () => setMobPrio(r.id, p, r.name) }));
-    tb.append(el('tr', { class: k ? '' : 'gone' },
-      el('td', null, el('b', { text: r.name || '#' + r.id })),
+    const tr = el('tr', { class: k ? '' : 'gone' },
+      el('td', null, r.mi >= 0 ? el('span', { class: 'dim', text: '⠿ ', title: 'drag the row to reorder the list' }) : '', el('b', { text: r.name || '#' + r.id })),
       el('td', { class: 'muted mono', text: r.id }),
       el('td', null, k ? el('span', null, k[2] + ' · ' + k[3], k[4] ? el('span', { class: 'onme', text: ' · ' + k[4] + ' on me' }) : '') : el('span', { class: 'dim', text: 'not around' })),
-      el('td', null, seg)));
+      el('td', null, el('div', { class: 'row', style: 'flex-wrap:nowrap; gap:6px' }, seg,
+        r.mi >= 0 ? el('button', { class: 'icon ghost danger', text: '✕', title: 'off the list for good', onclick: () => { cfg.mobs.splice(r.mi, 1); scheduleSave(); renderMobs(); renderTop(); } }) : '')));
+    if (r.mi >= 0) {
+      tr.draggable = true;
+      tr.ondragstart = e => { dragMI = r.mi; tr.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; };
+      tr.ondragend = () => { dragMI = -1; renderMobs(); };
+      tr.ondragover = e => { if (dragMI < 0 || dragMI === r.mi) return; e.preventDefault(); tr.classList.add('drop'); };
+      tr.ondragleave = () => tr.classList.remove('drop');
+      tr.ondrop = e => {
+        e.preventDefault();
+        if (dragMI < 0 || dragMI === r.mi) return;
+        const from = dragMI; let to = r.mi;
+        const [mv] = cfg.mobs.splice(from, 1);
+        if (to > from) to--;
+        cfg.mobs.splice(to, 0, mv);
+        dragMI = -1; scheduleSave(); renderMobs();
+      };
+    }
+    tb.append(tr);
   }
 }
 function setMobPrio(id, p, name) {
+  // touched by hand = listed FOREVER (Normal included); the X button takes it off the list
   const m = cfg.mobs.find(x => x.id === id);
   if (m) { m.prio = p; if (!m.name && name) m.name = name; }
   else cfg.mobs.push({ id, prio: p, name: name || '' });
-  // a Normal mob no rule names: off the list
-  if (p === 3 && !cfg.rules.some(r => r.mobIds.includes(id))) cfg.mobs = cfg.mobs.filter(x => x.id !== id);
   scheduleSave(); renderMobs(); renderTop();
 }
 
@@ -2079,6 +2100,7 @@ const FLOW_DO = {
   farm: { a: 'solo | pack | rooms', d: 'the farm mode while in this state' },
   corner: { a: '0 | 1', d: 'the gathered pack is led behind a corner first' },
   pause: { a: '', d: 'stand by: no farm (mobs hitting us are still fought, alerts stay on)' },
+  area: { a: 'k | next', d: "farm INSIDE the map's farm-area polygon #k (the F-area tool, numbered on the map) - no radius needed; 'next' steps to the next area on every entry, a self-loop walks them all" },
   spot: { a: 'k | next', d: "farm round the map's F-spot #k (0-based); 'next' steps to the NEXT star each time the state is entered - a self-loop walks them all, however many are drawn" },
   radius: { a: 'units', d: "targets only this close to the state's spot" },
   pull_size: { a: 'n', d: 'gather this many mobs in this state' },
@@ -2248,6 +2270,7 @@ function flowEdRender() {
     if (verb === 'farm') opts = ['solo', 'pack', 'rooms'];
     else if (verb === 'corner' || verb === 'roam') opts = ['1', '0'];
     else if (verb === 'spot') { const n = (ST() && ST().map && ST().map.spots) || 0; opts = ['next']; for (let k = 0; k < Math.max(n, num(val, 0) + 1); k++) opts.push(String(k)); }
+    else if (verb === 'area') { const n = (ST() && ST().map && ST().map.areas) || 0; opts = ['next']; for (let k = 0; k < Math.max(n, num(val, 0) + 1); k++) opts.push(String(k)); }
     else if (verb === 'loc') opts = presetFiles.l.length ? [...presetFiles.l].sort() : null;
     else if (verb === 'pause' || verb === 'town') return el('span', { class: 'dim', text: '—', style: 'flex:1' });
     if (opts) {

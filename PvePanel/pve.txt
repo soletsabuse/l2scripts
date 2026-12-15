@@ -276,6 +276,14 @@ var
   RmSeenAt, RmAvoidTil: array[0..23] of cardinal;
   RmFree: array[0..23] of integer;         // the free-mob counts, recounted every 1.5 s (the page shows them too)
   RmCountAt: cardinal;
+
+  // ---------- farm areas (A lines of the map): numbered polygons the flows farm by ----------
+  ArN, ArPtN: integer;
+  ArOff, ArCnt: array[0..23] of integer;
+  ArAX, ArAY, ArRad: array[0..23] of integer;   // the middle and the far-corner radius
+  ArMinX, ArMinY, ArMaxX, ArMaxY: array[0..23] of integer;
+  ArPX, ArPY: array[0..599] of integer;
+  ArIdx: integer;                          // "area next": the round cursor (persists over the states)
   CurRoom, LastRoom: integer;              // -1 = none
   RoomPauseTil: cardinal;
   RoomHadMobs, RoomsTold: boolean;
@@ -443,6 +451,7 @@ var
   FlowFarm: string;
   FlowPause: boolean;
   FlowCorner, FlowRoam, FlowSpot: integer;  // -1 = as the settings
+  FlowArea: integer;                        // -1 = none: the state farms INSIDE this A polygon
   FlowPullSize, FlowRadius: integer;        // 0 = as the settings
   FlowAncX, FlowAncY: integer;              // the state's spot (radius counts from it)
   FlowTownGo: boolean;                      // do=town: the trip (teleport, buffer, supplies) fires once on enter
@@ -954,6 +963,10 @@ begin
   FlowTownGo := false;
   FlowWentTown := false;
   FlowLocName := '';
+  FlowArea := -1;
+  ArIdx := -1;
+  ArN := 0;
+  ArPtN := 0;
   CfCorner := false;
   CtlSeq := '';
   CtlPend := '';
@@ -2260,7 +2273,7 @@ begin
   else L.Add(' "tgt": null,');
   L.Add(' "map": {"file": ' + JStr(MapFile) + ', "ok": ' + JBool(MapOk) + ', "msg": ' + JStr(MapMsg) + ', "spots": ' +
     IntToStr(SpotN) + ', "safe": ' + JBool(HasSafe) + ', "ver": ' + JStr(MapVer) + ', "teleport": ' + JStr(MapTeleport) +
-    ', "rails": ' + IntToStr(NavRailCount()) + '},');
+    ', "rails": ' + IntToStr(NavRailCount()) + ', "areas": ' + IntToStr(ArN) + '},');
   L.Add(' "cfg": {"read": ' + JStr(CfgReadAt) + ', "rules": ' + IntToStr(RuN) + ', "errors": [' + CfgErr + ']},');
   L.Add(' "rules": ' + RulesJson() + ',');
   L.Add(' "skills": ' + SkillsJson() + ',');
@@ -2601,6 +2614,8 @@ begin
   RoamOn := false;
   RmN := 0;
   RmPtN := 0;
+  ArN := 0;
+  ArPtN := 0;
   CurRoom := -1;
   LastRoom := -1;
   RoomsTold := false;
@@ -2644,6 +2659,43 @@ begin
         SpotZ[SpotN] := FInt(S, 3, ' ', 0);
         SpotRoom[SpotN] := UpperCase(Trim(Fld(S, 4, ' ')));
         Inc(SpotN);
+      end else if (K = 'A ') and (ArN < 24) then begin
+        // A x y x y ... - a numbered farm AREA polygon (the number = the draw order, 0-based)
+        ArOff[ArN] := ArPtN;
+        ArCnt[ArN] := 0;
+        i2 := 1;
+        while (ArPtN < 599) and (Trim(Fld(S, i2 + 1, ' ')) <> '') do begin
+          ArPX[ArPtN] := FInt(S, i2, ' ', 0);
+          ArPY[ArPtN] := FInt(S, i2 + 1, ' ', 0);
+          Inc(ArPtN);
+          Inc(ArCnt[ArN]);
+          i2 := i2 + 2;
+        end;
+        if ArCnt[ArN] >= 3 then begin
+          SumX := 0;
+          SumY := 0;
+          ArMinX[ArN] := ArPX[ArOff[ArN]];
+          ArMaxX[ArN] := ArPX[ArOff[ArN]];
+          ArMinY[ArN] := ArPY[ArOff[ArN]];
+          ArMaxY[ArN] := ArPY[ArOff[ArN]];
+          for k2 := ArOff[ArN] to ArOff[ArN] + ArCnt[ArN] - 1 do begin
+            SumX := SumX + ArPX[k2];
+            SumY := SumY + ArPY[k2];
+            if ArPX[k2] < ArMinX[ArN] then ArMinX[ArN] := ArPX[k2];
+            if ArPX[k2] > ArMaxX[ArN] then ArMaxX[ArN] := ArPX[k2];
+            if ArPY[k2] < ArMinY[ArN] then ArMinY[ArN] := ArPY[k2];
+            if ArPY[k2] > ArMaxY[ArN] then ArMaxY[ArN] := ArPY[k2];
+          end;
+          ArAX[ArN] := SumX div ArCnt[ArN];
+          ArAY[ArN] := SumY div ArCnt[ArN];
+          ArRad[ArN] := 0;
+          for k2 := ArOff[ArN] to ArOff[ArN] + ArCnt[ArN] - 1 do begin
+            SumX := Round(Sqrt(1.0 * (ArPX[k2] - ArAX[ArN]) * (ArPX[k2] - ArAX[ArN]) +
+              1.0 * (ArPY[k2] - ArAY[ArN]) * (ArPY[k2] - ArAY[ArN])));
+            if SumX > ArRad[ArN] then ArRad[ArN] := SumX;
+          end;
+          Inc(ArN);
+        end else ArPtN := ArOff[ArN];
       end else if (K = 'Q ') and (RmN < 24) then begin
         // Q name min mode prio x y x y ... (the editor's rooms)
         RmName[RmN] := Trim(Fld(S, 1, ' '));
@@ -3010,6 +3062,27 @@ end;
 // ===================== rooms: the geometry and the counts (the engine runs in RoomsTick) =====================
 
 // the point is inside room k's polygon (even-odd)
+// inside farm area k (A polygon)
+function AreaInside(k, X, Y: integer): boolean;
+var i, j, a, b: integer;
+  AXv, AYv, BXv, BYv: double;
+begin
+  result := false;
+  if (k < 0) or (k >= ArN) then exit;
+  if (X < ArMinX[k]) or (X > ArMaxX[k]) or (Y < ArMinY[k]) or (Y > ArMaxY[k]) then exit;
+  a := ArOff[k];
+  b := ArOff[k] + ArCnt[k] - 1;
+  j := b;
+  for i := a to b do begin
+    AXv := ArPX[i];
+    AYv := ArPY[i];
+    BXv := ArPX[j];
+    BYv := ArPY[j];
+    if ((AYv > Y) <> (BYv > Y)) and (X < (BXv - AXv) * (Y - AYv) / (BYv - AYv) + AXv) then result := not result;
+    j := i;
+  end;
+end;
+
 function RmInside(k, X, Y: integer): boolean;
 var i, j, a, b: integer;
   AXv, AYv, BXv, BYv: double;
@@ -3121,8 +3194,13 @@ begin
     result := (CurRoom >= 0) and RmInside(CurRoom, NX, NY);
     if not result then exit;
   end;
+  // a flow state farming an AREA: only the mobs INSIDE its polygon (no radius needed)
+  if FlowArea >= 0 then begin
+    result := AreaInside(FlowArea, NX, NY);
+    if not result then exit;
+  end
   // a flow state with its own spot + radius: only the mobs round that spot
-  if (FlowRadius > 0) and ((FlowAncX <> 0) or (FlowAncY <> 0)) then begin
+  else if (FlowRadius > 0) and ((FlowAncX <> 0) or (FlowAncY <> 0)) then begin
     result := (0.0 + NX - FlowAncX) * (NX - FlowAncX) + (0.0 + NY - FlowAncY) * (NY - FlowAncY) <=
       1.0 * FlowRadius * FlowRadius;
     if not result then exit;
@@ -3805,7 +3883,22 @@ begin
     exit;
   end;
   if not RoamOn then begin
-    if SpotN > 0 then begin
+    // the flow farms an AREA: wander INSIDE its polygon (random walkable points of it)
+    if (FlowArea >= 0) and (FlowArea < ArN) then begin
+      RoamX := ArAX[FlowArea];
+      RoamY := ArAY[FlowArea];
+      RoamZ := User.Z;
+      for i := 1 to 20 do begin
+        Best := ArMinX[FlowArea] + Random(ArMaxX[FlowArea] - ArMinX[FlowArea] + 1);
+        RoamZ := ArMinY[FlowArea] + Random(ArMaxY[FlowArea] - ArMinY[FlowArea] + 1);
+        if AreaInside(FlowArea, Best, RoamZ) and ((not MapOk) or NavGridFree(Best, RoamZ)) then begin
+          RoamX := Best;
+          RoamY := RoamZ;
+          break;
+        end;
+      end;
+      RoamZ := User.Z;
+    end else if SpotN > 0 then begin
       if SpotIdx < 0 then begin              // the first: the nearest spot
         Best := 0;
         BestD := 1E18;
@@ -5567,6 +5660,7 @@ begin
   FlowCorner := -1;
   FlowRoam := -1;
   FlowSpot := -1;
+  FlowArea := -1;
   FlowPullSize := 0;
   FlowRadius := 0;
   FlowAncX := 0;
@@ -5699,6 +5793,20 @@ begin
     else if Verb = 'roam' then FlowRoam := StrToIntDef(A, 1)
     else if Verb = 'pull_size' then FlowPullSize := Clamp(StrToIntDef(A, 0), 0, 99)
     else if Verb = 'radius' then FlowRadius := Clamp(StrToIntDef(A, 0), 0, 20000)
+    else if Verb = 'area' then begin
+      if LowerCase(A) = 'next' then begin      // the round of ALL the A polygons: a self-loop steps here
+        Sp := -1;
+        if ArN > 0 then Sp := (ArIdx + 1) mod ArN;
+      end else Sp := StrToIntDef(A, -1);
+      if (Sp >= 0) and (Sp < ArN) then begin
+        FlowArea := Sp;
+        ArIdx := Sp;
+        FlowAncX := ArAX[Sp];
+        FlowAncY := ArAY[Sp];
+        RoamOn := false;                       // the roam re-aims into the new area
+        Say('[Flow]', 'area ' + IntToStr(Sp + 1) + ' of ' + IntToStr(ArN), 0);
+      end else Say('[Flow]', 'area ' + A + ': the map has no such farm area (A)', 128);
+    end
     else if Verb = 'spot' then begin
       if LowerCase(A) = 'next' then begin      // the round of ALL the map's stars: a self-loop
         Sp := -1;                              // transition re-enters the state and steps here
@@ -5846,9 +5954,11 @@ begin
     else result := GetTickCount - FlowFreeSince >= cardinal(B) * 1000;
   end
   else if W = 'cleared' then begin
-    // not at the state's spot yet: the far mobs are not even in the client's lists - the timer
-    // holds until he ARRIVES (else "cleared" fired on the road and he hopped spots forever)
-    if ((FlowAncX <> 0) or (FlowAncY <> 0)) and (Dist2D(FlowAncX, FlowAncY) > FlowRadius + 400) then
+    // not at the state's spot / area yet: the far mobs are not even in the client's lists - the
+    // timer holds until he ARRIVES (else "cleared" fired on the road and he hopped forever)
+    B := FlowRadius;
+    if (FlowArea >= 0) and (FlowArea < ArN) then B := ArRad[FlowArea];
+    if ((FlowAncX <> 0) or (FlowAncY <> 0)) and (Dist2D(FlowAncX, FlowAncY) > B + 400) then
       FlowClearSince := GetTickCount
     else if AnyTakeable() then FlowClearSince := GetTickCount
     else result := GetTickCount - FlowClearSince >= cardinal(A) * 1000;
