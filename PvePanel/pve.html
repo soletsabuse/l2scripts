@@ -2166,25 +2166,30 @@ function drawFlow() {
     sv('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#5a7da8' }))));
   const W = 190, HH = 30, LH = 14;
   const box = st => ({ w: W, h: HH + st.do.length * LH + 6 });
-  // edges first (under the boxes)
+  // edges first (under the boxes); several between the same pair each get their own bow, so
+  // the labels never sit on each other
+  const pairSeen = {};
   f.trans.forEach((t, ti) => {
     const A = f.states[t.from], B = f.states[t.to]; if (!A || !B) return;
     const a = box(A), b = box(B);
-    let x1 = A.x + a.w / 2, y1 = A.y + a.h / 2, x2 = B.x + b.w / 2, y2 = B.y + b.h / 2, lx, ly, d;
+    const key = t.from + '>' + t.to, par = pairSeen[key] || 0;
+    pairSeen[key] = par + 1;
+    let lx, ly, d;
     if (t.from === t.to) {
-      d = 'M ' + (A.x + a.w - 20) + ' ' + A.y + ' C ' + (A.x + a.w + 50) + ' ' + (A.y - 45) + ' ' + (A.x + a.w - 90) + ' ' + (A.y - 45) + ' ' + (A.x + a.w - 70) + ' ' + A.y;
-      lx = A.x + a.w - 30; ly = A.y - 38;
+      const lift = 45 + par * 26;
+      d = 'M ' + (A.x + a.w - 20) + ' ' + A.y + ' C ' + (A.x + a.w + 50) + ' ' + (A.y - lift) + ' ' + (A.x + a.w - 90) + ' ' + (A.y - lift) + ' ' + (A.x + a.w - 70) + ' ' + A.y;
+      lx = A.x + a.w - 30; ly = A.y - lift + 7;
     } else {
-      const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1;
-      x1 += dx / L * (a.w / 2 - 8) * (Math.abs(dx) > Math.abs(dy) ? 1 : 0) + dy / L * 0;
-      // the line leaves / enters at the rect border, bowed a little so two-way pairs do not overlap
-      const ox = -dy / L * 18, oy = dx / L * 18, mx = (A.x + a.w / 2 + B.x + b.w / 2) / 2 + ox, my = (A.y + a.h / 2 + B.y + b.h / 2) / 2 + oy;
+      const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1;
+      // the bow grows per parallel edge (and flips for the way back), the label rides its middle
+      const bow = 18 + par * 26;
+      const ox = -dy / L * bow, oy = dx / L * bow, mx = (A.x + a.w / 2 + B.x + b.w / 2) / 2 + ox, my = (A.y + a.h / 2 + B.y + b.h / 2) / 2 + oy;
       const p1 = edgePt(A, a, mx, my), p2 = edgePt(B, b, mx, my);
       d = 'M ' + p1.x + ' ' + p1.y + ' Q ' + mx + ' ' + my + ' ' + p2.x + ' ' + p2.y;
       lx = mx; ly = my - 4;
     }
     svg.append(sv('path', { d, fill: 'none', stroke: '#3c5578', 'stroke-width': 1.6, 'marker-end': 'url(#arr)' }));
-    svg.append(sv('text', { x: lx, y: ly, fill: '#8fb4e3', 'font-size': 11, 'text-anchor': 'middle', style: 'cursor:pointer', onclick: () => { flowSelSt = t.from; flowEdRender(); } }, t.cond));
+    svg.append(sv('text', { x: lx, y: ly, fill: '#8fb4e3', 'font-size': 11, 'text-anchor': 'middle', style: 'cursor:pointer; paint-order:stroke', stroke: '#0d1117', 'stroke-width': 3, onclick: () => { flowSelSt = t.from; flowEdRender(); } }, t.cond));
   });
   function edgePt(S, bb, tx, ty) {
     const cx = S.x + bb.w / 2, cy = S.y + bb.h / 2, dx = tx - cx, dy = ty - cy;
