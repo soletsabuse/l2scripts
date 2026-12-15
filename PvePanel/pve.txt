@@ -130,6 +130,7 @@ const
   CAST_TRUST_MS     = 15000;     // human: User.Cast saying "casting" longer than this is not believed (not used then)
   // the way back to the spot (death = return): as the old farm scripts of this server
   TRAVEL_FAR        = 6000;      // off the map and farther than this from the spot = the way back
+  TRAVEL_WALK       = 9000;      // ... but nearer than this with the geodata = walked, never teleported (no Aden yo-yo)
   RAIL_NEAR         = 800;       // after the teleport: a rail of the map with an end this close = the way from the landing
   RAIL_REACH        = 120;       // ... at a rail point this close -> the next one
   RAIL_POINT_MS     = 20000;     // ... one rail point: given up after this
@@ -4619,9 +4620,11 @@ end;
 // the way back to the spot (death = return, up in town / started far from the map): Aden -> the buffer, the supplies ->
 // the hops (the gatekeeper + the teleport, then every hop= line) -> the rail from the landing point -> the spot. True = there
 function ReturnToSpot(): boolean;
-var X, Y, Z, k, StartK, Npc, HX, HY, HZ, Tries, D, LastD: integer;
+var X, Y, Z, k, StartK, Npc, HX, HY, HZ, Tries, D, LastD, Barren: integer;
+  WalkOnly: boolean;
   Bp: string;
 begin
+  Barren := 0;
   result := false;
   if not SpotPos(X, Y, Z) then begin
     PauseRun('the way back: the map has no farm spot (star) and no safe point');
@@ -4644,7 +4647,12 @@ begin
         break;
       end;
     end;
-  if StartK > 0 then begin
+  // already within a walk of the spot on a geo map: the legs alone - rerunning the whole Aden
+  // teleport chain from HERE only yo-yoed him between the town and the island
+  WalkOnly := (StartK = 0) and EffGeo() and MapOk and (Dist2D(X, Y) <= TRAVEL_WALK);
+  if WalkOnly then
+    Say('[Return]', '=== Back to the spot: ' + IntToStr(Dist2D(X, Y)) + ' on foot, no teleports ===', 128)
+  else if StartK > 0 then begin
     Say('[Return]', '=== Back to the spot: the NPC of hop ' + IntToStr(StartK + 1) + ' is in sight - from there, no Aden ===', 128);
     TownBuff();                      // the buffs go with every pass, the shortcut included
     if not KeepOn() then exit;
@@ -4664,14 +4672,15 @@ begin
     BuySupplies();
     if not KeepOn() then exit;
   end;
-  for k := StartK to HopCount() - 1 do begin
-    if not DoHop(k) then begin
-      if KeepOn() then PauseRun('the way back: hop ' + IntToStr(k + 1) + ' of ' + IntToStr(HopCount()) + ' failed');
-      exit;
+  if not WalkOnly then
+    for k := StartK to HopCount() - 1 do begin
+      if not DoHop(k) then begin
+        if KeepOn() then PauseRun('the way back: hop ' + IntToStr(k + 1) + ' of ' + IntToStr(HopCount()) + ' failed');
+        exit;
+      end;
+      Delay(RandIn(700, 1500));
+      if not KeepOn() then exit;
     end;
-    Delay(RandIn(700, 1500));
-    if not KeepOn() then exit;
-  end;
   RailWalk();
   if not KeepOn() then exit;
   // the last leg can be long with no rail (geo): legs of runs, the window re-anchoring between them
@@ -4681,12 +4690,15 @@ begin
   while (not RunTo(X, Y, Z, PATH_REACHED, MapOk, 120000, 'to the spot')) and KeepOn() do begin
     Inc(Tries);
     D := Dist2D(X, Y);
-    if (Tries >= 6) or (D >= LastD - 300) then begin
+    // a leg may lose its gain to a window seam or a fight: given up only after TWO barren legs
+    // in a row (or 12 legs in all) - a premature "farming from here" restarted the whole journey
+    if D < LastD - 150 then Barren := 0 else Inc(Barren);
+    if (Tries >= 12) or (Barren >= 2) then begin
       Say('[Return]', 'The spot not reached - farming from here', 128);
       break;
     end;
     LastD := D;
-    PDelay(1500);
+    PDelay(1000);
   end;
   if not KeepOn() then exit;
   if Dist2D(X, Y) <= PATH_REACHED then Say('[Return]', 'At the spot', 128);
