@@ -177,15 +177,7 @@ const
 
 var
   // ---------- caught bypasses (the Tools page: click a teleport in the game, use it on the panel) ----------
-  BpT, BpS, BpKind, BpName: array[0..14] of string;
-  BpNpc, BpX, BpY, BpZ: array[0..14] of integer;
-  BpHead, BpCnt: integer;
-  BpLastS: string;
-  BpLastAt: cardinal;
-  SniffOn: boolean;                         // the Tools page is open on the panel (its heartbeat cfg\sniff.pve is fresh)
-  SniffHooked: boolean;                     // Engine.SendActID(2) sent (hooks cannot be taken back - the handler just exits)
-  SniffTxt: string;                         // the heartbeat's last content (it changes every beat)
-  SniffSeenAt, SniffChkAt: cardinal;
+  // (the bypass sniffer lives in PvePanel\sniffer.txt now: no packet handler in the farm script)
 
   // ---------- files ----------
   Tag, CfgPath, StatePath, LivePath: string;
@@ -580,85 +572,12 @@ begin
   end;
 end;
 
-// ===================== caught bypasses (the Tools page) =====================
-// pve.txt runs on the character anyway, so it doubles as the bypass sniffer: click a teleport / a button
-// in the game, the bypass lands in the state json with the NPC next to you and where you stood - the panel
-// shows them ready to use as the teleport, a hop or a buffer line. No separate sniffer script needed.
-
-// a null-terminated UTF-16LE string out of the packet payload
-function PckWideString(Data: Pointer; Size: integer): string;
-var P: Pointer;
-  i, Code: integer;
-begin
-  result := '';
-  P := Data;
-  i := 0;
-  while i + 1 < Size do begin
-    Code := PByte(P)^;
-    Inc(Cardinal(P), 1);
-    Code := Code or (PByte(P)^ shl 8);
-    Inc(Cardinal(P), 1);
-    i := i + 2;
-    if Code = 0 then break;
-    if Length(result) > 500 then break;
-    result := result + Chr(Code);
-  end;
-end;
-
-// the NPC next to us (the one whose dialog the click most likely came from)
-procedure BpNearNpc(var ID: integer; var Nm: string);
-var i, NX, NY, NZ, D, Best: integer;
-begin
-  ID := 0;
-  Nm := '';
-  Best := 601;
-  for i := 0 to NpcList.Count - 1 do begin
-    if i >= NpcList.Count then break;
-    if NpcList(i) = nil then continue;
-    if NpcList(i).Dead then continue;
-    NX := NpcList(i).X;
-    NY := NpcList(i).Y;
-    NZ := NpcList(i).Z;
-    D := Round(User.DistTo(NX, NY, NZ));
-    if D < Best then begin
-      Best := D;
-      ID := NpcList(i).ID;
-      Nm := NpcList(i).Name;
-    end;
-  end;
-end;
-
-procedure BpAdd(Kind, S: string);
-var ID, UX, UY, UZ: integer;
-  Nm: string;
-begin
-  if S = '' then exit;
-  if (S = BpLastS) and (GetTickCount - BpLastAt < 1500) then exit;   // the double click
-  BpLastS := S;
-  BpLastAt := GetTickCount;
-  BpNearNpc(ID, Nm);
-  UX := User.X;
-  UY := User.Y;
-  UZ := User.Z;
-  BpT[BpHead] := FormatDateTime('hh:nn:ss', Now);
-  BpS[BpHead] := S;
-  BpKind[BpHead] := Kind;
-  BpNpc[BpHead] := ID;
-  BpName[BpHead] := Nm;
-  BpX[BpHead] := UX;
-  BpY[BpHead] := UY;
-  BpZ[BpHead] := UZ;
-  BpHead := (BpHead + 1) mod 15;
-  if BpCnt < 15 then Inc(BpCnt);
-end;
-
-// client -> server: 23 RequestBypassToServer (buttons, ALT+B, NPC dialogs), 22 RequestLinkHtml (plain links)
-procedure OnCliPacket(ID1, ID2: Cardinal; Data: Pointer; Size: Word);
-begin
-  if not SniffOn then exit;                // the Tools page is closed: the packets stay untouched
-  if ID1 = $23 then BpAdd('bypass', PckWideString(Data, Size))
-  else if ID1 = $22 then BpAdd('link', PckWideString(Data, Size));
-end;
+// ===================== caught bypasses =====================
+// MOVED OUT: the sniffer is PvePanel\sniffer.txt now - a separate script the agent loads into the
+// window on demand (the Tools page / pve_script 'sniff'). A packet handler inside the farm script
+// meant the host entered this interpreter from its PACKET thread while FarmTick ran in the script
+// thread - the two corrupted each other ("Invalid pointer operation" at random lines). pve.txt
+// takes no packets at all any more.
 
 // the players within 3000 (the panel: pick friends to never alert on), nearest data as they are.
 // A town crowd (hundreds of players) churns the list and its name strings so hard that reading
@@ -686,21 +605,6 @@ begin
     result := result + '{"name": ' + JStr(Copy(CharList(i).Name, 1, 40)) + ', "dist": ' + IntToStr(D) +
       ', "member": ' + JBool(CharList(i).IsMember) + '}';
     Inc(n);
-  end;
-  result := result + ']';
-end;
-
-// newest first
-function BypassesJson(): string;
-var i, k: integer;
-begin
-  result := '[';
-  for i := 1 to BpCnt do begin
-    k := (BpHead - i + 15) mod 15;
-    if i > 1 then result := result + ', ';
-    result := result + '{"t": ' + JStr(BpT[k]) + ', "kind": ' + JStr(BpKind[k]) + ', "bp": ' + JStr(BpS[k]) +
-      ', "npc": ' + IntToStr(BpNpc[k]) + ', "name": ' + JStr(BpName[k]) +
-      ', "x": ' + IntToStr(BpX[k]) + ', "y": ' + IntToStr(BpY[k]) + ', "z": ' + IntToStr(BpZ[k]) + '}';
   end;
   result := result + ']';
 end;
@@ -1011,11 +915,6 @@ begin
   FriendsRaw := '';
   FriendsCsv := ',';
   FriendsAt := 0;
-  SniffOn := false;
-  SniffHooked := false;
-  SniffTxt := '';
-  SniffSeenAt := 0;
-  SniffChkAt := 0;
   PmCount := 0;
   SoftErr := 0;
   CfFlow := '';
@@ -2352,7 +2251,6 @@ begin
   L.Add(' "buffs": ' + BuffsJson() + ',');
   L.Add(' "mobs": ' + KindsJson() + ',');
   L.Add(' "rooms": ' + RoomsJson() + ',');
-  L.Add(' "bypasses": ' + BypassesJson() + ',');
   L.Add(' "players": ' + PlayersJson() + ',');
   if (FlowCur >= 0) and (FlowCur < FlowStN) then
     L.Add(' "flow": {"name": ' + JStr(FlowName) + ', "file": ' + JStr(FlowFile) + ', "state": ' + JStr(FlowStId[FlowCur]) +
@@ -2871,35 +2769,6 @@ begin
   end;
 end;
 
-// the bypass sniffer only while the Tools page is open: the panel beats cfg\sniff.pve every 2 s
-// there; a fresh beat turns the packet hooks on (once - they cannot be taken back, the handler
-// just exits after), no beat for 10 s turns the handling off. A bot standing for hours does not
-// chew packets for a page nobody looks at
-procedure SniffTick();
-var L: TStringList;
-  NewOn: boolean;
-begin
-  if (SniffChkAt <> 0) and (GetTickCount - SniffChkAt < 2000) then exit;
-  SniffChkAt := GetTickCount;
-  L := TStringList.Create;
-  if ReadText(Script.Path + 'cfg\sniff.pve', L) then
-    if L.Text <> SniffTxt then begin
-      SniffTxt := L.Text;
-      SniffSeenAt := GetTickCount;
-    end;
-  L.Free;
-  NewOn := (SniffSeenAt <> 0) and (GetTickCount - SniffSeenAt < 10000);
-  if NewOn and (not SniffHooked) then begin
-    SniffHooked := true;
-    Engine.SendActID(2);                   // packet hooks on: OnCliPacket catches the bypasses
-  end;
-  if NewOn <> SniffOn then begin
-    SniffOn := NewOn;
-    if SniffOn then Say('[Tools]', 'The bypass sniffer is on (the Tools page is open)', 0)
-    else Say('[Tools]', 'The bypass sniffer is off (the Tools page closed)', 0);
-  end;
-end;
-
 // an outside controller / the AI: cfg\<tag>.cmd = "<seq>|<command>", one line, done once per seq;
 // the answer lands in the state json ("ctl"). The command itself runs in FlowCtl (the farm's turn)
 procedure CtlTick();
@@ -2943,7 +2812,6 @@ begin
   except
     Inc(SoftErr);
   end;
-  SniffTick();                       // the bypass sniffer only while the Tools page is open
   CtlTick();                         // the outside controller's command file (run by the flow's tick)
   if GetTickCount - LiveAt >= LIVE_MS then begin
     LiveAt := GetTickCount;

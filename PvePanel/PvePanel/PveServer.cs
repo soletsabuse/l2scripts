@@ -614,9 +614,10 @@ namespace PvePanel
                 }
                 case "/api/wincmd":
                 {
-                    // one command for the window agent: "seq|start|hwnd" / "seq|stop|hwnd"
+                    // one command for the window agent: "seq|start|hwnd" (pve.txt) / "seq|sniff|hwnd"
+                    // (sniffer.txt) / "seq|stop|hwnd"
                     var cmd = DecodeText(body).Trim();
-                    if (!Regex.IsMatch(cmd, @"^\d{1,20}\|(start|stop)\|\d{1,12}$")) { await Reply(s, 400, "bad command"); return; }
+                    if (!Regex.IsMatch(cmd, @"^\d{1,20}\|(start|stop|sniff)\|\d{1,12}$")) { await Reply(s, 400, "bad command"); return; }
                     await WriteTo(s, Path.Combine(Paths.PveDir, "agent.cmd"), Encoding.ASCII.GetBytes(cmd + "\r\n"));
                     return;
                 }

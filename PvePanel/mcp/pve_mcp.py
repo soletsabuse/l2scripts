@@ -75,13 +75,14 @@ TOOLS = [
     },
     {
         "name": "pve_script",
-        "description": ("Load / unload the farm script in a game window (by hwnd from pve_windows). "
-                        "action 'start' = load pve.txt into that window's script engine and run it; "
-                        "action 'stop' = stop and unload it. This is the script itself - starting / pausing "
-                        "the FARM of a loaded script is pve_ctl 'run 1' / 'run 0'. Takes a few seconds; "
-                        "re-check pve_windows / pve_chars after."),
+        "description": ("Load / unload a script in a game window (by hwnd from pve_windows). "
+                        "action 'start' = load pve.txt (the farm) and run it; 'sniff' = load sniffer.txt "
+                        "instead (catches clicked bypasses into bypasses.pve - run 'start' again to farm); "
+                        "'stop' = stop and unload. Starting / pausing the FARM of a loaded script is "
+                        "pve_ctl 'run 1' / 'run 0'. Takes a few seconds; re-check pve_windows after. "
+                        "A fresh script always comes up PAUSED - send pve_ctl 'run 1' to farm."),
         "inputSchema": {"type": "object", "properties": {"hwnd": {"type": "integer"},
-                                                           "action": {"type": "string", "enum": ["start", "stop"]}},
+                                                           "action": {"type": "string", "enum": ["start", "stop", "sniff"]}},
                         "required": ["hwnd", "action"]},
     },
     {
@@ -130,8 +131,8 @@ def call(name, a):
         return out if out.strip() else "no agent (winagent.txt is not running in any window)"
     if name == "pve_script":
         act = a["action"]
-        if act not in ("start", "stop"):
-            raise ValueError("action must be start or stop")
+        if act not in ("start", "stop", "sniff"):
+            raise ValueError("action must be start, stop or sniff")
         import time
         cmd = "%d|%s|%d" % (int(time.time() * 1000), act, int(a["hwnd"]))
         return http("PUT", "/api/wincmd", cmd)

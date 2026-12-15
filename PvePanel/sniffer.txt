@@ -1,0 +1,155 @@
+uses SysUtils, Classes;
+
+// The bypass sniffer - a SEPARATE tool, never part of the farm script (a packet handler inside
+// pve.txt let the host enter the interpreter from its packet thread while the farm ran - random
+// "Invalid pointer operation" all day). The agent loads it into the window on demand (the Tools
+// page "Start sniffer" / MCP pve_script action "sniff"); click teleports / buttons in the game,
+// every bypass lands in cfg\bypasses.pve with the NPC next to you and where you stood, the Tools
+// page shows them live. Load pve.txt back when done ("Back to farm").
+
+var
+  BpT, BpS, BpKind, BpName: array[0..14] of string;
+  BpNpc, BpX, BpY, BpZ: array[0..14] of integer;
+  BpHead, BpCnt: integer;
+  BpLastS: string;
+  BpLastAt: cardinal;
+  Dirty: boolean;
+  OutPath: string;
+
+function JStr(S: string): string;
+var i, c: integer;
+  Ch: string;
+begin
+  result := '"';
+  for i := 1 to Length(S) do begin
+    Ch := Copy(S, i, 1);
+    c := Ord(S[i]);
+    if Ch = '"' then result := result + '\"'
+    else if Ch = '\' then result := result + '\\'
+    else if c < 32 then result := result + ' '
+    else result := result + Ch;
+  end;
+  result := result + '"';
+end;
+
+// a null-terminated UTF-16LE string out of the packet payload
+function PckWideString(Data: Pointer; Size: integer): string;
+var P: Pointer;
+  i, Code: integer;
+begin
+  result := '';
+  P := Data;
+  i := 0;
+  while i + 1 < Size do begin
+    Code := PByte(P)^;
+    Inc(Cardinal(P), 1);
+    Code := Code or (PByte(P)^ shl 8);
+    Inc(Cardinal(P), 1);
+    i := i + 2;
+    if Code = 0 then break;
+    if Length(result) > 500 then break;
+    result := result + Chr(Code);
+  end;
+end;
+
+// the NPC next to us (the one whose dialog the click most likely came from)
+procedure BpNearNpc(var ID: integer; var Nm: string);
+var i, NX, NY, NZ, D, Best: integer;
+begin
+  ID := 0;
+  Nm := '';
+  Best := 601;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
+    if NpcList(i).Dead then continue;
+    NX := NpcList(i).X;
+    NY := NpcList(i).Y;
+    NZ := NpcList(i).Z;
+    D := Round(User.DistTo(NX, NY, NZ));
+    if D < Best then begin
+      Best := D;
+      ID := NpcList(i).ID;
+      Nm := Copy(NpcList(i).Name, 1, 60);
+    end;
+  end;
+end;
+
+procedure BpAdd(Kind, S: string);
+var ID, UX, UY, UZ: integer;
+  Nm: string;
+begin
+  if S = '' then exit;
+  if (S = BpLastS) and (GetTickCount - BpLastAt < 1500) then exit;   // the double click
+  BpLastS := S;
+  BpLastAt := GetTickCount;
+  ID := 0;
+  Nm := '';
+  try
+    BpNearNpc(ID, Nm);
+  except
+  end;
+  UX := User.X;
+  UY := User.Y;
+  UZ := User.Z;
+  BpT[BpHead] := FormatDateTime('hh:nn:ss', Now);
+  BpS[BpHead] := Copy(S, 1, 400);
+  BpKind[BpHead] := Kind;
+  BpNpc[BpHead] := ID;
+  BpName[BpHead] := Nm;
+  BpX[BpHead] := UX;
+  BpY[BpHead] := UY;
+  BpZ[BpHead] := UZ;
+  BpHead := (BpHead + 1) mod 15;
+  if BpCnt < 15 then Inc(BpCnt);
+  Dirty := true;
+  Engine.Msg('[Sniffer]', Kind + ': ' + Copy(S, 1, 120), 0);
+end;
+
+// client -> server: 23 RequestBypassToServer (buttons, ALT+B, NPC dialogs), 22 RequestLinkHtml
+procedure OnCliPacket(ID1, ID2: Cardinal; Data: Pointer; Size: Word);
+begin
+  try
+    if ID1 = $23 then BpAdd('bypass', PckWideString(Data, Size))
+    else if ID1 = $22 then BpAdd('link', PckWideString(Data, Size));
+  except
+  end;
+end;
+
+// newest first, into cfg\bypasses.pve (the Tools page polls it)
+procedure SaveOut();
+var L: TStringList;
+  i, k: integer;
+  S: string;
+begin
+  L := TStringList.Create;
+  S := '[';
+  for i := 1 to BpCnt do begin
+    k := (BpHead - i + 15) mod 15;
+    if i > 1 then S := S + ', ';
+    S := S + '{"t": ' + JStr(BpT[k]) + ', "kind": ' + JStr(BpKind[k]) + ', "bp": ' + JStr(BpS[k]) +
+      ', "npc": ' + IntToStr(BpNpc[k]) + ', "name": ' + JStr(BpName[k]) +
+      ', "x": ' + IntToStr(BpX[k]) + ', "y": ' + IntToStr(BpY[k]) + ', "z": ' + IntToStr(BpZ[k]) + '}';
+  end;
+  L.Add(S + ']');
+  try
+    L.SaveToFile(OutPath);
+  except
+  end;
+  L.Free;
+end;
+
+begin
+  OutPath := Script.Path + 'cfg\bypasses.pve';
+  Dirty := true;                             // an empty [] lands at once: the page sees the sniffer is on
+  Engine.Msg('[Sniffer]', 'ON for ' + User.Name + ': click teleports / buffers in the game - they land on the panel''s Tools page. Load pve.txt back when done', 128);
+  Engine.SendActID(2);                       // packet hooks on
+  while Delay(500) do
+    if Dirty then begin
+      Dirty := false;
+      try
+        SaveOut();
+      except
+      end;
+    end;
+end.

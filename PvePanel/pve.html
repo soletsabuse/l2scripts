@@ -659,7 +659,9 @@
 
     <!-- ===== tools: the caught bypasses ===== -->
     <section class="page" id="pgTools" data-page="tools" hidden>
-      <div class="ph"><h2>Tools</h2><span class="sub">pve.txt doubles as the bypass sniffer: click teleports / buttons in the game on this character — they land here, no separate sniffer script. The sniffer listens ONLY while this page is open (a couple of seconds to wake) — closed, the bot runs clean</span></div>
+      <div class="ph"><h2>Tools</h2><span class="sub">the bypass sniffer is a SEPARATE tool: it loads into the window INSTEAD of the farm for a minute — the farm script never touches packets (that corrupted it)</span><span class="sp"></span>
+        <button id="sniffStart" title="load sniffer.txt into the window of this character: click teleports / buffers in the game, every bypass lands below">Start sniffer</button>
+        <button id="sniffBack" class="ghost" title="load pve.txt back into the window (the farm comes up paused: press Start after)">Back to farm</button></div>
       <div class="card" style="flex:1; display:flex; flex-direction:column; min-height:0">
         <h3>Caught bypasses <span class="sub">the last 15, newest first · with the NPC next to you and where you stood — ready for the way back</span></h3>
         <div class="scroll" style="flex:1">
@@ -852,7 +854,7 @@ function renderSave() {
 
 // ===== the characters and their files =====
 // preset / location files live next to the char files: preset-<name>.pve, loc-<name>.pve, defaults.pve
-const SPECIAL = t => t === 'defaults' || t === 'ways' || t === 'friends' || t === 'sniff' || /^(preset|loc|flow)-/i.test(t);
+const SPECIAL = t => t === 'defaults' || t === 'ways' || t === 'friends' || t === 'sniff' || t === 'bypasses' || /^(preset|loc|flow)-/i.test(t);
 let presetFiles = { p: [], l: [] };
 let flowFiles = [];
 async function pollList() {
@@ -2453,16 +2455,34 @@ function copyText(t) {
     try { document.execCommand('copy'); toast('Copied'); } catch (x) { toast('Not copied'); } ta.remove();
   }
 }
-// the sniffer heartbeat: while the Tools page is open the bots keep their packet hooks listening;
-// no beat for 10 s (the page left, the panel hidden) - they stop touching the packets
-function sniffBeat() {
-  if (page !== 'tools' || document.hidden) return;
-  fetch('/api/file?name=sniff.pve', { method: 'PUT', headers: HDR, body: String(Date.now()) }).catch(() => {});
+// the sniffer is a SEPARATE script now (sniffer.txt loaded by the agent instead of pve.txt): the
+// catches land in cfg\bypasses.pve, polled while the Tools page is open
+let bpList = [], bpAt = 0;
+async function pollBypasses() {
+  if (page !== 'tools' || Date.now() - bpAt < 1500) return;
+  bpAt = Date.now();
+  try {
+    const r = await apiGet('/api/file?name=bypasses.pve');
+    bpList = r.status === 204 ? [] : JSON.parse(await r.text());
+  } catch (e) {}
+  renderTools();
 }
-setInterval(sniffBeat, 2000);
+// the game window of the character on screen (the agent's list, matched by nick)
+function curHwnd() {
+  const w = agent && agent.windows ? agent.windows.find(x => x.hwnd && (x.nick === cur || x.nick === charLabel(cur))) : null;
+  return w ? w.hwnd : 0;
+}
+async function sniffCmd(action) {
+  const h = curHwnd();
+  if (!h) { toast('The agent does not see the window of ' + charLabel(cur) + ' (the PveAgent plugin on, the window in game?)'); return; }
+  try {
+    const r = await fetch('/api/wincmd', { method: 'PUT', headers: HDR, body: Date.now() + '|' + action + '|' + h });
+    if (!r.ok) throw new Error(await r.text());
+    toast(action === 'sniff' ? 'The sniffer loads into the window (a few seconds) — click teleports in the game' : 'pve.txt loads back — Start the farm when it is up');
+  } catch (e) { toast('Not sent: ' + e.message); }
+}
 function renderTools() {
-  sniffBeat();
-  const s = ST(), list = (s && s.bypasses) || [], tb = $('bpBody');
+  const list = bpList, tb = $('bpBody');
   const sig = JSON.stringify(list);
   if (tb.dataset.sig === sig) return;
   tb.dataset.sig = sig;
@@ -2502,6 +2522,9 @@ setInterval(pollList, 2500);
 setInterval(pollState, 1000);
 setInterval(pollCfg, 2500);
 setInterval(pollWindows, 2000);
+setInterval(pollBypasses, 1600);
+$('sniffStart').onclick = () => sniffCmd('sniff');
+$('sniffBack').onclick = () => sniffCmd('start');
 window.addEventListener('beforeunload', () => flushAll());
 </script>
 </body>

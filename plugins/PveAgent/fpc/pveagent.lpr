@@ -367,6 +367,7 @@ var
   PendPhase: Integer = 0;                     // 1 = waiting for the old script to stop, 2 = pressing Run
   PendSince: Cardinal = 0;
   PendTries: Integer = 0;
+  PendFile: UnicodeString = 'pve.txt';        // what the ride loads: pve.txt (start) or sniffer.txt (sniff)
 
 function UnixMs: Int64;
 var
@@ -425,23 +426,24 @@ begin
     if BP = nil then Continue;
     if (not Found) and (IBot(BP).GetGameWindow = HW) then begin
       Found := True;
-      if Act = 'start' then begin
+      if (Act = 'start') or (Act = 'sniff') then begin
         if PendHwnd = 0 then begin                           // a fresh click: the ride begins
           PendHwnd := HW;
           PendPhase := 1;
           PendSince := GetTickCount;
           PendTries := 0;
+          if Act = 'sniff' then PendFile := 'sniffer.txt' else PendFile := 'pve.txt';
         end;
         if PendPhase = 1 then begin
           if IBot(BP).ScriptStatus <> 0 then IBot(BP).ScriptStop   // ssStopped = 0
           else begin
-            IBot(BP).ScriptLoad(HostStr(PanelDir + 'pve.txt', 0));
-            SayMsg('PveAgent', 'pve.txt loaded on ' + CcNick[CacheIdx(HW)] + ' - compiling');
+            IBot(BP).ScriptLoad(HostStr(PanelDir + PendFile, 0));
+            SayMsg('PveAgent', PendFile + ' loaded on ' + CcNick[CacheIdx(HW)] + ' - compiling');
             PendPhase := 2;
           end;
         end else if PendPhase = 2 then begin
           if IBot(BP).ScriptStatus <> 0 then begin           // compiling / running: it took
-            SayMsg('PveAgent', 'pve.txt is ON (' + CcNick[CacheIdx(HW)] + ', status ' +
+            SayMsg('PveAgent', PendFile + ' is ON (' + CcNick[CacheIdx(HW)] + ', status ' +
               IntToStr(IBot(BP).ScriptStatus) + ')');
             PendHwnd := 0;
             PendPhase := 0;
