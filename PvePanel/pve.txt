@@ -656,10 +656,16 @@ begin
   else if ID1 = $22 then BpAdd('link', PckWideString(Data, Size));
 end;
 
-// the players within 3000 (the panel: pick friends to never alert on), nearest data as they are
+// the players within 3000 (the panel: pick friends to never alert on), nearest data as they are.
+// A town crowd (hundreds of players) churns the list and its name strings so hard that reading
+// them crashes the script - the list is simply not reported there
 function PlayersJson(): string;
 var i, n, PX, PY, PZ, D: integer;
 begin
+  if CharList.Count > 60 then begin
+    result := '[]';
+    exit;
+  end;
   result := '[';
   n := 0;
   for i := 0 to CharList.Count - 1 do begin
@@ -673,7 +679,7 @@ begin
     if D > 3000 then continue;
     if n >= 20 then break;
     if n > 0 then result := result + ',';
-    result := result + '{"name": ' + JStr(CharList(i).Name) + ', "dist": ' + IntToStr(D) +
+    result := result + '{"name": ' + JStr(Copy(CharList(i).Name, 1, 40)) + ', "dist": ' + IntToStr(D) +
       ', "member": ' + JBool(CharList(i).IsMember) + '}';
     Inc(n);
   end;
@@ -2042,9 +2048,9 @@ end;
 // every 700 ms: new PM -> alert always; a new white-chat line from a stranger within chat_alert -> alert.
 // Works on pause too (Service calls it): the lines from before the start stay silent (the baseline)
 procedure ChatTick();
-var i, Cnt, Dist: integer;
+var i, i0, Cnt, Dist: integer;
   M: TChatMessage;
-  Me, Snd: string;
+  Me, Snd, Txt: string;
 begin
   if (not CfPmAlert) and (CfChatAlert <= 0) then exit;
   if GetTickCount - LastChatCheck < 700 then exit;
@@ -2065,29 +2071,37 @@ begin
         M := History.GetMessage(i, mtPrivate);
         if M.OID <= EvPmMax then continue;
         EvPmMax := M.OID;
-        if M.Sender <> Me then begin
+        // deep copies at once: a history string lives only while the bot keeps the line
+        Snd := Copy(M.Sender, 1, 60);
+        Txt := Copy(M.Text, 1, 220);
+        if Snd <> Me then begin
           Inc(PmCount);
-          Alert('[PM]', M.Sender + ': ' + M.Text, PM_SOUND);
+          Alert('[PM]', Snd + ': ' + Txt, PM_SOUND);
         end;
       end;
     end;
   end;
-  if CfChatAlert > 0 then begin
+  // a town crowd: the white chat is a firehose and the sender scan walks hundreds of volatile
+  // names - the whole white-chat alert stands down there (the PM alert above keeps working)
+  if (CfChatAlert > 0) and (CharList.Count <= 80) then begin
     Cnt := History.Count(mtAll);
     if Cnt <> EvChatCount then begin
       EvChatCount := Cnt;
-      for i := 0 to Cnt - 1 do begin
+      i0 := Cnt - 30;                      // only the fresh tail: an old backlog is not re-walked
+      if i0 < 0 then i0 := 0;
+      for i := i0 to Cnt - 1 do begin
         if i >= History.Count(mtAll) then break;
         M := History.GetMessage(i, mtAll);
         if M.OID <= EvChatMax then continue;
         EvChatMax := M.OID;
-        Snd := M.Sender;
+        Snd := Copy(M.Sender, 1, 60);
+        Txt := Copy(M.Text, 1, 220);
         if (Snd = '') or (Snd = Me) then continue;
         if IsNoAlert(Snd) then continue;
         Dist := ChatSenderDist(Snd);
         if (Dist = -2) or (Dist > CfChatAlert) then continue;
-        if Dist < 0 then Alert('[Chat]', Snd + ' (not in sight): ' + M.Text, CHAT_SOUND)
-        else Alert('[Chat]', Snd + ' (' + IntToStr(Dist) + '): ' + M.Text, CHAT_SOUND);
+        if Dist < 0 then Alert('[Chat]', Snd + ' (not in sight): ' + Txt, CHAT_SOUND)
+        else Alert('[Chat]', Snd + ' (' + IntToStr(Dist) + '): ' + Txt, CHAT_SOUND);
       end;
     end;
   end;
