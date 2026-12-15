@@ -359,24 +359,14 @@ begin
     end;
 end;
 
-// ----- starting a script: load + run from the host's own callback thread (the private-thread
-// call was what silently failed); ScriptReplace stands in when the load says no -----
-procedure StartScript(BP: Pointer; const Nick: UnicodeString);
-var
-  ok: Boolean;
-  PvePath: UnicodeString;
-begin
-  PvePath := PanelDir + 'pve.txt';
-  ok := IBot(BP).ScriptLoad(HostStr(PvePath, 0));
-  if ok then IBot(BP).ScriptRun
-  else ok := IBot(BP).ScriptReplace(HostStr(PvePath, 0));
-  SayMsg('PveAgent', 'start pve.txt on ' + Nick + ': ' + IntToStr(Ord(ok)) +
-    ' (status ' + IntToStr(IBot(BP).ScriptStatus) + ')');
-end;
+// ----- starting a script: the load compiles in the background, so the run is PRESSED on the
+// following ticks until the status moves (an instant Run right after Load hit a not-yet script) -----
 
 var
-  PendHwnd: LongWord = 0;                     // a start waiting for the old script to stop (no Sleep
-  PendSince: Cardinal = 0;                    // in a host callback: the stop ripens between the ticks)
+  PendHwnd: LongWord = 0;                     // the start in progress rides the ticks (no Sleep in a host thread):
+  PendPhase: Integer = 0;                     // 1 = waiting for the old script to stop, 2 = pressing Run
+  PendSince: Cardinal = 0;
+  PendTries: Integer = 0;
 
 // no Sleep here, ever: this runs inside the host's own callback thread
 procedure RunCmd;
@@ -399,10 +389,11 @@ begin
       HW := StrToIntDef(string(Fld(S, 2)), 0);
     end;
   end;
-  if (Act = '') and (PendHwnd <> 0) then begin               // the ripening start from a tick ago
-    if GetTickCount - PendSince > 8000 then begin
-      SayMsg('PveAgent', 'the old script did not stop - start dropped');
+  if (Act = '') and (PendHwnd <> 0) then begin               // the start in progress from a tick ago
+    if GetTickCount - PendSince > 20000 then begin
+      SayMsg('PveAgent', 'pve.txt did not come up in 20 s - start dropped');
       PendHwnd := 0;
+      PendPhase := 0;
       Exit;
     end;
     Act := 'start';
@@ -421,18 +412,33 @@ begin
     if (not Found) and (IBot(BP).GetGameWindow = HW) then begin
       Found := True;
       if Act = 'start' then begin
-        if IBot(BP).ScriptStatus <> 0 then begin             // ssStopped = 0: stop now, start next tick
-          IBot(BP).ScriptStop;
-          if PendHwnd = 0 then begin
-            PendHwnd := HW;
-            PendSince := GetTickCount;
+        if PendHwnd = 0 then begin                           // a fresh click: the ride begins
+          PendHwnd := HW;
+          PendPhase := 1;
+          PendSince := GetTickCount;
+          PendTries := 0;
+        end;
+        if PendPhase = 1 then begin
+          if IBot(BP).ScriptStatus <> 0 then IBot(BP).ScriptStop   // ssStopped = 0
+          else begin
+            IBot(BP).ScriptLoad(HostStr(PanelDir + 'pve.txt', 0));
+            SayMsg('PveAgent', 'pve.txt loaded on ' + CcNick[CacheIdx(HW)] + ' - compiling');
+            PendPhase := 2;
           end;
-        end else begin
-          PendHwnd := 0;
-          StartScript(BP, CcNick[CacheIdx(HW)]);
+        end else if PendPhase = 2 then begin
+          if IBot(BP).ScriptStatus <> 0 then begin           // compiling / running: it took
+            SayMsg('PveAgent', 'pve.txt is ON (' + CcNick[CacheIdx(HW)] + ', status ' +
+              IntToStr(IBot(BP).ScriptStatus) + ')');
+            PendHwnd := 0;
+            PendPhase := 0;
+          end else begin
+            IBot(BP).ScriptRun;                              // pressed every tick until it moves
+            Inc(PendTries);
+          end;
         end;
       end else if Act = 'stop' then begin
         PendHwnd := 0;
+        PendPhase := 0;
         IBot(BP).ScriptStop;
         SayMsg('PveAgent', 'script stopped on ' + CcNick[CacheIdx(HW)]);
       end;
