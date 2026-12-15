@@ -2086,8 +2086,10 @@ const FLOW_DO = {
   alert: { a: 'text', d: 'an alert (sound + blink) on entering the state' },
 };
 const FLOW_ON = {
-  players: { a: 'dist', d: 'a stranger (not party, not friends) closer than dist' },
-  noplayers: { a: 'dist sec', d: 'no strangers within dist for sec seconds' },
+  players: { a: 'dist', d: 'a stranger (not party, not friends) closer than dist OF ME' },
+  noplayers: { a: 'dist sec', d: 'no strangers within dist of me for sec seconds' },
+  taken: { a: 'dist', d: "a stranger closer than dist OF THE STATE'S SPOT - it is claimed, move on" },
+  free: { a: 'dist sec', d: "nobody within dist of the state's spot for sec seconds - it came free" },
   time: { a: 'sec', d: 'this long in the state' },
   hp_below: { a: 'pct', d: 'my HP under pct %' },
   cleared: { a: 'sec', d: 'no takeable mobs around for sec seconds' },

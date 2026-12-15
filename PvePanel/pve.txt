@@ -432,6 +432,7 @@ var
   FlowEnterAt, FlowChkAt, FlowReadAt: cardinal;
   FlowKills0, FlowPm0: integer;             // Kills / PmCount at the state's door (kills / pm conditions)
   FlowNoPlSince, FlowClearSince: cardinal;  // the noplayers / cleared timers
+  FlowFreeSince: cardinal;                  // the "free" (spot unclaimed) timer
   FlowLastWhy: string;                      // the last transition, for the panel's schema
   // the state's overrides ("as the settings" when unset) - the do= lines fill them on enter
   FlowFarm: string;
@@ -5484,6 +5485,25 @@ begin
   end;
 end;
 
+// a stranger closer than D to the POINT (the flow state's spot: "is this spot taken?")
+function StrangerNearPt(X, Y, D: integer): boolean;
+var i, PX, PY: integer;
+begin
+  result := false;
+  for i := 0 to CharList.Count - 1 do begin
+    if i >= CharList.Count then break;
+    if CharList(i) = nil then continue;
+    if CharList(i).OID = User.OID then continue;
+    if CharList(i).IsMember then continue;
+    PX := CharList(i).X;
+    PY := CharList(i).Y;
+    if (0.0 + PX - X) * (PX - X) + (0.0 + PY - Y) * (PY - Y) > 1.0 * D * D then continue;
+    if IsNoAlert(CharList(i).Name) then continue;
+    result := true;
+    exit;
+  end;
+end;
+
 function AnyTakeable(): boolean;
 var i: integer;
 begin
@@ -5509,6 +5529,7 @@ begin
   FlowPm0 := PmCount;
   FlowNoPlSince := GetTickCount;
   FlowClearSince := GetTickCount;
+  FlowFreeSince := GetTickCount;
   FlowResetOv();
   if (k < 0) or (k >= FlowStN) then exit;
   n := 0;
@@ -5653,6 +5674,15 @@ begin
     else result := GetTickCount - FlowNoPlSince >= cardinal(B) * 1000;
   end
   else if W = 'hp_below' then result := User.HP < A
+  else if W = 'taken' then begin             // a stranger within A of the state's spot (no spot: of me)
+    if (FlowAncX <> 0) or (FlowAncY <> 0) then result := StrangerNearPt(FlowAncX, FlowAncY, A)
+    else result := StrangerNear(A);
+  end
+  else if W = 'free' then begin              // nobody within A of the state's spot for B seconds
+    if ((FlowAncX <> 0) or (FlowAncY <> 0)) and StrangerNearPt(FlowAncX, FlowAncY, A) then FlowFreeSince := GetTickCount
+    else if ((FlowAncX = 0) and (FlowAncY = 0)) and StrangerNear(A) then FlowFreeSince := GetTickCount
+    else result := GetTickCount - FlowFreeSince >= cardinal(B) * 1000;
+  end
   else if W = 'cleared' then begin
     if AnyTakeable() then FlowClearSince := GetTickCount
     else result := GetTickCount - FlowClearSince >= cardinal(A) * 1000;

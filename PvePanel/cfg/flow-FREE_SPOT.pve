@@ -1,0 +1,27 @@
+# flow "FREE_SPOT" - walk the map's farm spots (the F stars, 0-based), farm the first UNCLAIMED
+# one; a stranger near the spot or the spot farmed empty -> the next. Draw 3+ stars on the map
+# (the editor, tool Spot) - add states the same way for more.
+flow=FREE_SPOT
+start=spot0
+
+state=spot0
+do=spot 0
+do=radius 1600
+on=taken 1300 -> spot1
+on=cleared 60 -> spot1
+
+state=spot1
+do=spot 1
+do=radius 1600
+on=taken 1300 -> spot2
+on=cleared 60 -> spot2
+
+state=spot2
+do=spot 2
+do=radius 1600
+on=taken 1300 -> spot0
+on=cleared 60 -> spot0
+
+pos=spot0 80 110
+pos=spot1 340 110
+pos=spot2 210 260
