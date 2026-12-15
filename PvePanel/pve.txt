@@ -27,6 +27,13 @@ const
   MAX_SPOTS         = 64;
   MAX_KINDS         = 48;
 
+  REPEAT_AHEAD_MS   = 300;       // a reloading Repeat skill is pressed this close to ready, not through the whole CD
+
+  // geodata movement (geo=1, no drawn map): the panel cuts windows out of PvePanel\data\geodata
+  GEO_HALF          = 4000;      // the window: this far each way round the character (500x500 cells of 16)
+  GEO_EDGE          = 2600;      // this far from the window's centre: the next window is asked for
+  GEO_ZDIFF         = 300;       // the floor changed this much: a window for the new floor
+
   TG_MOB            = 0;         // a rule is cast at: the mob we fight ...
   TG_SELF           = 1;         // ... us
   TG_PET            = 2;         // ... our summon
@@ -85,6 +92,7 @@ const
   PULL_MIN_HP       = 50;        // our HP % under this with mobs on us -> stop gathering, fight
   PULL_NOGAIN_MS    = 20000;     // no new mob on us this long -> fight what we have
   PULL_AGGRO_MS     = 1500;      // after the taunt: the pile gets this long to come before the next step
+  PULL_DENS_R       = 400;       // smart pull: the free mobs within this of a mob weigh its pile
   PULL_TRIES        = 2;         // the taunt cast this many times at one mob and it still free -> left for a while
   // pull on the move (pull_move=1)
   PULL_BEND_R       = 400;       // the aggroed mobs this close to us bend our run
@@ -161,10 +169,23 @@ const
   CONFIG_DIR        = '..\Configurations\';    // the bot profiles (read only)
   DEATH_SOUND       = 'caracter died.wav';
   CHAMPION_SOUND    = 'champion.wav';
+  PM_SOUND          = 'incoming private msg (fem).wav';
+  CHAT_SOUND        = 'someone chat with us (fem).wav';
   // never taken as targets: other players' summons, chests (lower case, between commas)
   IGNORE_NAMES      = ',cursed man,corrupted man,big boom,kat the cat,merrow the unicorn,boxer the unicorn,mirage the unicorn,shadow,magnus the unicorn,spectral lord,soulless,nightshade,reanimated man,silhouette,servitor,cougar,toy knight,feline queen,feline king,soulgazer,treasure chest,dark panther,';
 
 var
+  // ---------- caught bypasses (the Tools page: click a teleport in the game, use it on the panel) ----------
+  BpT, BpS, BpKind, BpName: array[0..14] of string;
+  BpNpc, BpX, BpY, BpZ: array[0..14] of integer;
+  BpHead, BpCnt: integer;
+  BpLastS: string;
+  BpLastAt: cardinal;
+  SniffOn: boolean;                         // the Tools page is open on the panel (its heartbeat cfg\sniff.pve is fresh)
+  SniffHooked: boolean;                     // Engine.SendActID(2) sent (hooks cannot be taken back - the handler just exits)
+  SniffTxt: string;                         // the heartbeat's last content (it changes every beat)
+  SniffSeenAt, SniffChkAt: cardinal;
+
   // ---------- files ----------
   Tag, CfgPath, StatePath, LivePath: string;
   CfgText, CfgReadAt, CfgErr: string;
@@ -187,21 +208,16 @@ var
   // human: 2-3 clicks share; the rebuff moment spread %; a self buff late (ms), forgotten (% of the times, s)
   CfHMulti, CfHRebuff, CfHBufMin, CfHBufMax, CfHForget, CfHForgetMin, CfHForgetMax: integer;
   CfHAfterLong: integer;                   // human: % of the kills followed by the longer look (h_after_long)
-  CfTeleport: string;                       // the teleport bypass to the spot ('' = the map's K teleport)
-  // the farm type (page Fight): 'solo' = the usual one-target farm by the rules; 'pack' = gather a pack
-  // with an AoE taunt first, fight only when it is big enough. New specialised types go here later
+  // the farm type (page Farm type): 'solo' = the usual one-target farm by the rules; 'pack' = gather a
+  // pack with an AoE taunt first; 'rooms' = the map's rooms one after another
   CfFarm: string;
   CfPullSkill, CfPullRange, CfPullSize, CfPullSwap: integer;
   CfPullMove: boolean;                      // pull on the move: never stand while gathering, bend round the chasers
-  // the way back: which NPC in town gets the teleport bypass and where it stands (default: the Aden GK)
-  CfGkNpc, CfGkX, CfGkY, CfGkZ: integer;
+  CfPullSmart: boolean;                     // smart pull: the next mob by pile weight / distance, not just the nearest
+  CfPullRestart: integer;                   // this few left of the pack -> the next gather starts now (0 = off)
+  CfPullMass: integer;                      // the big mass taunt: skill id (0 = off)
+  CfPullMassR, CfPullMassMin: integer;      // ... cast when this many free mobs within this radius of me
   CfTownWaitMin, CfTownWaitMax: integer;    // up in town after a death: stand this many seconds (random in between)
-  CfHopResume: boolean;                     // a hop's NPC in sight -> the way back goes on from there, no Aden (default on)
-  // extra hops after the first teleport (hop=npc|x y z|bypass): walk to the point (if set), talk to
-  // the NPC (if set) and send the bypass; no bypass = the walk alone. Any number up to MAX_HOPS
-  HopN: integer;
-  HopNpc, HopX, HopY, HopZ: array[0..14] of integer;
-  HopBp: array[0..14] of string;
   // human distributions: min, max; normal (mean, sigma) cut to min..max, else uniform
   DsMin, DsMax, DsMean, DsSig: array[0..15] of integer;
   DsNorm: array[0..15] of boolean;
@@ -252,6 +268,48 @@ var
   MapFile, MapVer, MapMsg: string;
   SpotN, SpotIdx: integer;
   SpotX, SpotY, SpotZ: array[0..63] of integer;
+  SpotRoom: array[0..63] of string;        // the room a farm spot is bound to (F x y z ROOM)
+
+  // ---------- rooms (Q lines of the map; farm=rooms: one room after another, as the old farm) ----------
+  RmN: integer;
+  RmName: array[0..23] of string;
+  RmMode: array[0..23] of string;          // PACK / SINGLE / AUTO (the editor's room panel)
+  RmMin, RmPrio, RmOff, RmCnt: array[0..23] of integer;
+  RmAX, RmAY: array[0..23] of integer;     // the anchor: its bound farm spot, else the polygon middle
+  RmPX, RmPY: array[0..599] of integer;    // the polygons, flattened
+  RmPtN: integer;
+  RmSeenAt, RmAvoidTil: array[0..23] of cardinal;
+  RmFree: array[0..23] of integer;         // the free-mob counts, recounted every 1.5 s (the page shows them too)
+  RmCountAt: cardinal;
+  CurRoom, LastRoom: integer;              // -1 = none
+  RoomPauseTil: cardinal;
+  RoomHadMobs, RoomsTold: boolean;
+  // ---------- the way of the MAP (K lines of the navgrid): the map says how to get there and how to
+  // walk it; the character's own fields below are the fallback when the map does not say ----------
+  MapGkNpc, MapGkX, MapGkY, MapGkZ: integer;   // K gk <npc> <x> <y> <z> (npc 0 = the map does not say)
+  MapHopN: integer;                            // -1 = no K hop lines (the character's hops are used)
+  MapHopNpc, MapHopX, MapHopY, MapHopZ: array[0..14] of integer;
+  MapHopBp: array[0..14] of string;
+  MapHopResume: integer;                       // K hop_resume: -1 unset / 0 / 1
+  MapGeo: integer;                             // K geo: -1 unset / 0 / 1
+  MapGeoSlope: integer;                        // K geo_slope: 0 = unset
+  MapWay: string;                              // K way <name>: a named way out of ways.pve
+  MapOwnHops: boolean;                         // the map has its own K hop lines (a named way then adds none)
+  RetX, RetY, RetZ: integer;                   // the remembered return anchor: the geo window moves with us
+  HaveRet: boolean;                            // (to town too) and loses its spot - the way back must not
+
+  // ---------- geodata movement (geo=1) ----------
+  CfGeo: boolean;
+  CfGeoSlope: integer;                     // the steepest climb per 16-unit cell still walked (64 = the game's limit)
+  GeoSeq, GeoLoadedSeq: string;            // the window asked for / the one loaded (the V line = the seq)
+  GeoCX, GeoCY, GeoCZ: integer;            // where the asked window is centred
+  GeoAskAt, GeoChkAt, GeoOffAt: cardinal;
+  GeoWarned: boolean;
+
+  CfRoomOrder: string;                     // auto (the fullest room first) / turn (in the drawn order)
+  CfRoomWaitMin, CfRoomWaitMax: integer;   // s between rooms
+  CfRoomLook: integer;                     // s: a room unseen this long -> go and look at it
+  CfRoomPlayers: boolean;                  // a room with another player inside is skipped
   HasSafe: boolean;
   SafeX, SafeY, SafeZ: integer;
 
@@ -323,6 +381,11 @@ var
   PullPrev, PullOID, PullTries: integer;
   PullGainAt, PullCastAt: cardinal;
   PullWarned: boolean;                      // "no such skill" said once
+  MapGeoFar: boolean;                       // the loaded geo window says the zone is beyond its reach (K geo_far)
+  GeoZAt: cardinal;                         // the z off the window's floor since (0 = not): a flicker is no re-ask
+  PullMassAt: cardinal;                     // the mass taunt last cast at (its own PULL_AGGRO_MS spacing)
+  MassWarned: boolean;                      // "no such mass skill" said once
+  PkFOID, PkFX, PkFY: array[0..199] of integer;  // smart pull: the free mobs of this tick (oid, x, y)
   PackSwapAt: cardinal;                     // pack fight: when the target was last changed (the swing rotation)
   PackComeSince: cardinal;                  // pack fight: standing and letting the pile run in since (0 = not)
   BetweenPacks: boolean;                    // the btw+ moment: the pack is dead, the next pull not started yet
@@ -350,6 +413,14 @@ var
   SeenChamps, SeenPlayers: array of integer;
   LastChampionCheck, LastPlayerCheck: cardinal;
   AlertSeq: integer;
+  CfPmAlert: boolean;                       // pm_alert: an incoming private message -> alert
+  CfChatAlert: integer;                     // chat_alert: a player this close wrote in the white chat (0 = off)
+  EvPmMax, EvChatMax: cardinal;             // highest history OIDs already seen (old lines are no events)
+  EvPmCount, EvChatCount: integer;          // history counts a look ago (the history is read only when it changed)
+  EvChatReady: boolean;                     // the baseline OIDs are taken (the lines from before the start stay silent)
+  LastChatCheck: cardinal;
+  FriendsRaw, FriendsCsv: string;           // friends.pve (one nick per line, GLOBAL for all characters): raw text / ",nick," lower case
+  FriendsAt: cardinal;
   AlertTxt: string;
 
   // ---------- our log for the page ----------
@@ -475,6 +546,123 @@ begin
     C := Copy(S, i, 1);
     if C = '|' then result := result + ',' else result := result + C;
   end;
+end;
+
+// ===================== caught bypasses (the Tools page) =====================
+// pve.txt runs on the character anyway, so it doubles as the bypass sniffer: click a teleport / a button
+// in the game, the bypass lands in the state json with the NPC next to you and where you stood - the panel
+// shows them ready to use as the teleport, a hop or a buffer line. No separate sniffer script needed.
+
+// a null-terminated UTF-16LE string out of the packet payload
+function PckWideString(Data: Pointer; Size: integer): string;
+var P: Pointer;
+  i, Code: integer;
+begin
+  result := '';
+  P := Data;
+  i := 0;
+  while i + 1 < Size do begin
+    Code := PByte(P)^;
+    Inc(Cardinal(P), 1);
+    Code := Code or (PByte(P)^ shl 8);
+    Inc(Cardinal(P), 1);
+    i := i + 2;
+    if Code = 0 then break;
+    if Length(result) > 500 then break;
+    result := result + Chr(Code);
+  end;
+end;
+
+// the NPC next to us (the one whose dialog the click most likely came from)
+procedure BpNearNpc(var ID: integer; var Nm: string);
+var i, NX, NY, NZ, D, Best: integer;
+begin
+  ID := 0;
+  Nm := '';
+  Best := 601;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if NpcList(i).Dead then continue;
+    NX := NpcList(i).X;
+    NY := NpcList(i).Y;
+    NZ := NpcList(i).Z;
+    D := Round(User.DistTo(NX, NY, NZ));
+    if D < Best then begin
+      Best := D;
+      ID := NpcList(i).ID;
+      Nm := NpcList(i).Name;
+    end;
+  end;
+end;
+
+procedure BpAdd(Kind, S: string);
+var ID, UX, UY, UZ: integer;
+  Nm: string;
+begin
+  if S = '' then exit;
+  if (S = BpLastS) and (GetTickCount - BpLastAt < 1500) then exit;   // the double click
+  BpLastS := S;
+  BpLastAt := GetTickCount;
+  BpNearNpc(ID, Nm);
+  UX := User.X;
+  UY := User.Y;
+  UZ := User.Z;
+  BpT[BpHead] := FormatDateTime('hh:nn:ss', Now);
+  BpS[BpHead] := S;
+  BpKind[BpHead] := Kind;
+  BpNpc[BpHead] := ID;
+  BpName[BpHead] := Nm;
+  BpX[BpHead] := UX;
+  BpY[BpHead] := UY;
+  BpZ[BpHead] := UZ;
+  BpHead := (BpHead + 1) mod 15;
+  if BpCnt < 15 then Inc(BpCnt);
+end;
+
+// client -> server: 23 RequestBypassToServer (buttons, ALT+B, NPC dialogs), 22 RequestLinkHtml (plain links)
+procedure OnCliPacket(ID1, ID2: Cardinal; Data: Pointer; Size: Word);
+begin
+  if not SniffOn then exit;                // the Tools page is closed: the packets stay untouched
+  if ID1 = $23 then BpAdd('bypass', PckWideString(Data, Size))
+  else if ID1 = $22 then BpAdd('link', PckWideString(Data, Size));
+end;
+
+// the players within 3000 (the panel: pick friends to never alert on), nearest data as they are
+function PlayersJson(): string;
+var i, n, PX, PY, PZ, D: integer;
+begin
+  result := '[';
+  n := 0;
+  for i := 0 to CharList.Count - 1 do begin
+    if i >= CharList.Count then break;
+    if CharList(i).OID = User.OID then continue;
+    PX := CharList(i).X;
+    PY := CharList(i).Y;
+    PZ := CharList(i).Z;
+    D := Round(User.DistTo(PX, PY, PZ));
+    if D > 3000 then continue;
+    if n >= 20 then break;
+    if n > 0 then result := result + ',';
+    result := result + '{"name": ' + JStr(CharList(i).Name) + ', "dist": ' + IntToStr(D) +
+      ', "member": ' + JBool(CharList(i).IsMember) + '}';
+    Inc(n);
+  end;
+  result := result + ']';
+end;
+
+// newest first
+function BypassesJson(): string;
+var i, k: integer;
+begin
+  result := '[';
+  for i := 1 to BpCnt do begin
+    k := (BpHead - i + 15) mod 15;
+    if i > 1 then result := result + ', ';
+    result := result + '{"t": ' + JStr(BpT[k]) + ', "kind": ' + JStr(BpKind[k]) + ', "bp": ' + JStr(BpS[k]) +
+      ', "npc": ' + IntToStr(BpNpc[k]) + ', "name": ' + JStr(BpName[k]) +
+      ', "x": ' + IntToStr(BpX[k]) + ', "y": ' + IntToStr(BpY[k]) + ', "z": ' + IntToStr(BpZ[k]) + '}';
+  end;
+  result := result + ']';
 end;
 
 function Clamp(V, Lo, Hi: integer): integer;
@@ -694,26 +882,50 @@ begin
   DsPace[DS_AIM] := true;
   DsPace[DS_GAP] := true;
   DsPace[DS_RUN] := true;
-  CfTeleport := '';
   CfFarm := 'solo';
   CfPullSkill := 0;
   CfPullRange := 550;
   CfPullSize := 10;
   CfPullSwap := 1200;
   CfPullMove := false;
+  CfPullSmart := true;
+  CfPullRestart := 1;
+  CfPullMass := 0;
+  CfPullMassR := 600;
+  CfPullMassMin := 4;
   BetweenPacks := false;
-  CfGkNpc := GK_ID;
-  CfGkX := GK_X;
-  CfGkY := GK_Y;
-  CfGkZ := GK_Z;
+  CfGeo := false;
+  CfGeoSlope := 40;
+  MapGkNpc := 0;
+  MapHopN := -1;
+  MapHopResume := -1;
+  MapGeo := -1;
+  MapGeoSlope := 0;
+  MapGeoFar := false;
+  GeoZAt := 0;
+  HaveRet := false;
+  GeoSeq := '';
+  GeoLoadedSeq := '';
+  GeoWarned := false;
+  CfRoomOrder := 'auto';
+  CfRoomWaitMin := 2;
+  CfRoomWaitMax := 6;
+  CfRoomLook := 60;
+  CfRoomPlayers := true;
+  CurRoom := -1;
+  LastRoom := -1;
+  RoomPauseTil := 0;
+  RoomsTold := false;
+  RoomHadMobs := false;
+  RmCountAt := 0;
   CfTownWaitMin := 4;
   CfTownWaitMax := 8;
-  CfHopResume := true;
-  HopN := 0;
   PullGather := false;
   PullPrev := 0;
   PullOID := 0;
   PullTries := 0;
+  PullMassAt := 0;
+  MassWarned := false;
   PackSwapAt := 0;
   PackComeSince := 0;
   DsSet(DS_PIECE, 350, 800);
@@ -748,6 +960,20 @@ begin
   CfRoam := true;
   CfAutoAttack := true;
   CfChampAlert := true;
+  CfPmAlert := true;
+  CfChatAlert := 1500;
+  EvPmCount := -1;
+  EvChatCount := -1;
+  EvChatReady := false;
+  LastChatCheck := 0;
+  FriendsRaw := '';
+  FriendsCsv := ',';
+  FriendsAt := 0;
+  SniffOn := false;
+  SniffHooked := false;
+  SniffTxt := '';
+  SniffSeenAt := 0;
+  SniffChkAt := 0;
   CfPvp := false;
   CfDebug := false;
   CfRoamWaitMin := 3000;
@@ -1042,11 +1268,22 @@ begin
       CfHForgetMin := DsMin[DS_FORGET];
       CfHForgetMax := DsMax[DS_FORGET];
     end
-    else if K = 'teleport' then CfTeleport := V
     else if K = 'farm' then begin
       CfFarm := LowerCase(V);
-      if (CfFarm <> 'solo') and (CfFarm <> 'pack') then CfFarm := 'solo';
+      if (CfFarm <> 'solo') and (CfFarm <> 'pack') and (CfFarm <> 'rooms') then CfFarm := 'solo';
     end
+    else if K = 'room_order' then begin
+      CfRoomOrder := LowerCase(V);
+      if (CfRoomOrder <> 'auto') and (CfRoomOrder <> 'turn') then CfRoomOrder := 'auto';
+    end
+    else if K = 'room_wait' then begin                 // "min max" s between rooms
+      CfRoomWaitMin := Clamp(FInt(V, 0, ' ', 2), 0, 600);
+      CfRoomWaitMax := Clamp(FInt(V, 1, ' ', CfRoomWaitMin), CfRoomWaitMin, 600);
+    end
+    else if K = 'geo' then CfGeo := V = '1'
+    else if K = 'geo_slope' then CfGeoSlope := Clamp(StrToIntDef(V, 40), 16, 64)
+    else if K = 'room_players' then CfRoomPlayers := V = '1'
+    else if K = 'room_look' then CfRoomLook := Clamp(StrToIntDef(V, 60), 10, 3600)
     else if K = 'pull' then begin                      // the older key: pull=1 = the pack farm
       if V = '1' then CfFarm := 'pack';
     end
@@ -1055,26 +1292,17 @@ begin
     else if K = 'pull_size' then CfPullSize := Clamp(StrToIntDef(V, 10), 1, 99)
     else if K = 'pull_swap' then CfPullSwap := Clamp(StrToIntDef(V, 1200), 300, 10000)
     else if K = 'pull_move' then CfPullMove := V = '1'
-    else if K = 'gk_npc' then CfGkNpc := Clamp(StrToIntDef(V, GK_ID), 1, 99999999)
-    else if K = 'gk_point' then begin                  // "x y z" where that NPC stands
-      CfGkX := FInt(V, 0, ' ', GK_X);
-      CfGkY := FInt(V, 1, ' ', GK_Y);
-      CfGkZ := FInt(V, 2, ' ', GK_Z);
+    else if K = 'pull_smart' then CfPullSmart := V <> '0'
+    else if K = 'pull_restart' then CfPullRestart := Clamp(StrToIntDef(V, 1), 0, 99)
+    else if K = 'pull_mass' then begin
+      CfPullMass := Clamp(StrToIntDef(V, 0), 0, 99999);
+      MassWarned := false;                             // a new id: say "no such skill" afresh if so
     end
-    else if K = 'hop_resume' then CfHopResume := V <> '0'
+    else if K = 'pull_mass_r' then CfPullMassR := Clamp(StrToIntDef(V, 600), 100, 2000)
+    else if K = 'pull_mass_min' then CfPullMassMin := Clamp(StrToIntDef(V, 4), 2, 99)
     else if K = 'town_wait' then begin                 // "min max" seconds in town after the revive
       CfTownWaitMin := Clamp(FInt(V, 0, ' ', 4), 0, 3600);
       CfTownWaitMax := Clamp(FInt(V, 1, ' ', CfTownWaitMin), CfTownWaitMin, 3600);
-    end
-    else if K = 'hop' then begin                       // hop=npc|x y z|bypass, after the first teleport
-      if HopN < MAX_HOPS then begin
-        HopNpc[HopN] := FInt(V, 0, '|', 0);
-        HopX[HopN] := FInt(Trim(Fld(V, 1, '|')), 0, ' ', 0);
-        HopY[HopN] := FInt(Trim(Fld(V, 1, '|')), 1, ' ', 0);
-        HopZ[HopN] := FInt(Trim(Fld(V, 1, '|')), 2, ' ', 0);
-        HopBp[HopN] := Trim(Fld(V, 2, '|'));
-        Inc(HopN);
-      end;
     end
     else if K = 'afk_sit' then CfAfkSit := V = '1'
     else if K = 'afk_every' then begin                 // "min max [n mean sigma]" minutes of farming
@@ -1108,6 +1336,8 @@ begin
     else if K = 'player_alert' then CfPlayerAlert := Clamp(StrToIntDef(V, 0), 0, 5000)
     else if K = 'noalert' then CfNoAlert := ',' + LowerCase(PipesToCommas(V)) + ','
     else if K = 'champ_alert' then CfChampAlert := V = '1'
+    else if K = 'pm_alert' then CfPmAlert := V <> '0'
+    else if K = 'chat_alert' then CfChatAlert := Clamp(StrToIntDef(V, 1500), 0, 10000)
     else if K = 'pvp' then CfPvp := V = '1'
     else if K = 'pvp_delay' then begin
       CfPvpMin := Clamp(StrToIntDef(Fld(V, 0, ' '), 700), 0, 10000);
@@ -1588,6 +1818,39 @@ end;
 
 // ===================== alerts =====================
 
+// friends.pve next to the char files: one nick per line, GLOBAL - the panel edits it, every
+// character reads it; these nicks never raise the player / chat alerts (the char's own
+// noalert= key still counts too, as the legacy local extra)
+procedure CheckFriends();
+var L: TStringList;
+  i: integer;
+  S, T: string;
+begin
+  if (FriendsAt <> 0) and (GetTickCount - FriendsAt < 3000) then exit;
+  FriendsAt := GetTickCount;
+  L := TStringList.Create;
+  if ReadText(Script.Path + 'cfg\friends.pve', L) then
+    if L.Text <> FriendsRaw then begin
+      FriendsRaw := L.Text;
+      S := ',';
+      for i := 0 to L.Count - 1 do begin
+        T := Trim(L[i]);
+        if (T <> '') and (Copy(T, 1, 1) <> '#') then S := S + LowerCase(T) + ',';
+      end;
+      FriendsCsv := S;
+      Dbg('[PvE]', 'friends.pve read again');
+    end;
+  L.Free;
+end;
+
+// never alert on / answer this nick: the global friends.pve or the char's own noalert= list
+function IsNoAlert(Nm: string): boolean;
+var S: string;
+begin
+  S := ',' + LowerCase(Nm) + ',';
+  result := (Pos(S, CfNoAlert) > 0) or (Pos(S, FriendsCsv) > 0);
+end;
+
 // a champion appeared in the farm area: once per mob
 procedure ChampionTick();
 var i, j, n, OID, MaxHP, NX, NY, NZ: integer;
@@ -1645,8 +1908,8 @@ begin
     PZ := CharList(i).Z;
     Dist := Round(User.DistTo(PX, PY, PZ));
     if Dist > CfPlayerAlert then continue;
-    Nm := LowerCase(CharList(i).Name);
-    if Pos(',' + Nm + ',', CfNoAlert) > 0 then continue;
+    Nm := CharList(i).Name;
+    if IsNoAlert(Nm) then continue;
     n := Length(Cur);
     SetLength(Cur, n + 1);
     Cur[n] := OID;
@@ -1660,6 +1923,102 @@ begin
   end;
   SetLength(SeenPlayers, Length(Cur));
   for i := 0 to Length(Cur) - 1 do SeenPlayers[i] := Cur[i];
+end;
+
+// ---- chat alerts: an incoming PM / a player near us wrote in the white chat ----
+// (the bot's chat history; the lists change in the bot's thread - the count is checked before every item)
+
+// highest OID of the history messages of this kind we already know (new ones have a bigger OID)
+function LastHistOID(Kind: integer): cardinal;
+var i, n: integer;
+  M: TChatMessage;
+begin
+  result := 0;
+  n := History.Count(Kind);
+  for i := 0 to n - 1 do begin
+    if i >= History.Count(Kind) then break;
+    M := History.GetMessage(i, Kind);
+    if M.OID > result then result := M.OID;
+  end;
+end;
+
+// the message has only the sender's name: him among the players -> the distance; -1 = not in sight
+// (an invisible GM...), -2 = no alert (a party member, a line of an NPC)
+function ChatSenderDist(Sender: string): integer;
+var i, PX, PY, PZ: integer;
+begin
+  result := -1;
+  for i := 0 to CharList.Count - 1 do begin
+    if i >= CharList.Count then break;
+    if CharList(i).Name <> Sender then continue;
+    if CharList(i).IsMember then begin
+      result := -2;
+      exit;
+    end;
+    PX := CharList(i).X;
+    PY := CharList(i).Y;
+    PZ := CharList(i).Z;
+    result := Round(User.DistTo(PX, PY, PZ));
+    exit;
+  end;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if NpcList(i).Name = Sender then begin
+      result := -2;
+      exit;
+    end;
+  end;
+end;
+
+// every 700 ms: new PM -> alert always; a new white-chat line from a stranger within chat_alert -> alert.
+// Works on pause too (Service calls it): the lines from before the start stay silent (the baseline)
+procedure ChatTick();
+var i, Cnt, Dist: integer;
+  M: TChatMessage;
+  Me, Snd: string;
+begin
+  if (not CfPmAlert) and (CfChatAlert <= 0) then exit;
+  if GetTickCount - LastChatCheck < 700 then exit;
+  LastChatCheck := GetTickCount;
+  if not EvChatReady then begin
+    EvPmMax := LastHistOID(mtPrivate);
+    EvChatMax := LastHistOID(mtAll);
+    EvChatReady := true;
+    exit;
+  end;
+  Me := User.Name;
+  if CfPmAlert then begin
+    Cnt := History.Count(mtPrivate);
+    if Cnt <> EvPmCount then begin
+      EvPmCount := Cnt;
+      for i := 0 to Cnt - 1 do begin
+        if i >= History.Count(mtPrivate) then break;
+        M := History.GetMessage(i, mtPrivate);
+        if M.OID <= EvPmMax then continue;
+        EvPmMax := M.OID;
+        if M.Sender <> Me then Alert('[PM]', M.Sender + ': ' + M.Text, PM_SOUND);
+      end;
+    end;
+  end;
+  if CfChatAlert > 0 then begin
+    Cnt := History.Count(mtAll);
+    if Cnt <> EvChatCount then begin
+      EvChatCount := Cnt;
+      for i := 0 to Cnt - 1 do begin
+        if i >= History.Count(mtAll) then break;
+        M := History.GetMessage(i, mtAll);
+        if M.OID <= EvChatMax then continue;
+        EvChatMax := M.OID;
+        Snd := M.Sender;
+        if (Snd = '') or (Snd = Me) then continue;
+        if IsNoAlert(Snd) then continue;
+        Dist := ChatSenderDist(Snd);
+        if (Dist = -2) or (Dist > CfChatAlert) then continue;
+        if Dist < 0 then Alert('[Chat]', Snd + ' (not in sight): ' + M.Text, CHAT_SOUND)
+        else Alert('[Chat]', Snd + ' (' + IntToStr(Dist) + '): ' + M.Text, CHAT_SOUND);
+      end;
+    end;
+  end;
 end;
 
 // ===================== for the panel: the live file and our state =====================
@@ -1842,6 +2201,20 @@ begin
   result := result + ']';
 end;
 
+// the rooms for the page (Farm type): the cached counts, nothing is recounted here
+function RoomsJson(): string;
+var k: integer;
+begin
+  result := '[';
+  for k := 0 to RmN - 1 do begin
+    if k > 0 then result := result + ', ';
+    result := result + '{"name": ' + JStr(RmName[k]) + ', "free": ' + IntToStr(RmFree[k]) +
+      ', "min": ' + IntToStr(RmMin[k]) + ', "mode": ' + JStr(RmMode[k]) + ', "prio": ' + IntToStr(RmPrio[k]) +
+      ', "cur": ' + JBool(k = CurRoom) + '}';
+  end;
+  result := result + ']';
+end;
+
 procedure DumpState();
 var L: TStringList;
   S, T: string;
@@ -1878,6 +2251,9 @@ begin
   L.Add(' "items": ' + ItemsJson() + ',');
   L.Add(' "buffs": ' + BuffsJson() + ',');
   L.Add(' "mobs": ' + KindsJson() + ',');
+  L.Add(' "rooms": ' + RoomsJson() + ',');
+  L.Add(' "bypasses": ' + BypassesJson() + ',');
+  L.Add(' "players": ' + PlayersJson() + ',');
   L.Add(' "log": ' + LogJson());
   L.Add('}');
   if (not WriteText(StatePath, L)) and (not StateTold) then begin
@@ -1950,9 +2326,133 @@ begin
   Say('[PvE]', 'Paused: ' + Why, 128);
 end;
 
+// ===================== the map's own way (K lines): the map is the map =====================
+// The map answers "how to walk it and how to get there": K teleport / gk / hop / hop_resume /
+// geo / geo_slope of the picked navgrid win over the character's fields (those stay the fallback,
+// so old setups keep working). The character keeps which map and how to fight.
+
+// a named way out of PvePanel\ways.pve: "way=<name>" starts a block of teleport= / gk= / hop= /
+// resume= lines. It fills only what the map's own K lines left unset (map > way > character)
+procedure ApplyWay(Name: string);
+var L: TStringList;
+  i, p: integer;
+  S, K, V: string;
+  InBlock: boolean;
+begin
+  if not FileExists(Script.Path + 'cfg\ways.pve') then exit;
+  L := TStringList.Create;
+  if ReadText(Script.Path + 'cfg\ways.pve', L) then begin
+    InBlock := false;
+    for i := 0 to L.Count - 1 do begin
+      S := Trim(L[i]);
+      if (S = '') or (Copy(S, 1, 1) = '#') then continue;
+      p := Pos('=', S);
+      if p < 1 then continue;
+      K := LowerCase(Trim(Copy(S, 1, p - 1)));
+      V := Trim(Copy(S, p + 1, Length(S)));
+      if K = 'way' then InBlock := LowerCase(V) = LowerCase(Name)
+      else if InBlock then begin
+        if (K = 'teleport') and (MapTeleport = '') then MapTeleport := V
+        else if (K = 'gk') and (MapGkNpc = 0) then begin
+          MapGkNpc := FInt(V, 0, ' ', 0);
+          MapGkX := FInt(V, 1, ' ', 0);
+          MapGkY := FInt(V, 2, ' ', 0);
+          MapGkZ := FInt(V, 3, ' ', 0);
+        end
+        else if (K = 'hop') and (not MapOwnHops) then begin
+          if MapHopN < 0 then MapHopN := 0;
+          if MapHopN < MAX_HOPS then begin
+            MapHopNpc[MapHopN] := FInt(V, 0, '|', 0);
+            MapHopX[MapHopN] := FInt(Trim(Fld(V, 1, '|')), 0, ' ', 0);
+            MapHopY[MapHopN] := FInt(Trim(Fld(V, 1, '|')), 1, ' ', 0);
+            MapHopZ[MapHopN] := FInt(Trim(Fld(V, 1, '|')), 2, ' ', 0);
+            MapHopBp[MapHopN] := Trim(Fld(V, 2, '|'));
+            Inc(MapHopN);
+          end;
+        end
+        else if (K = 'resume') and (MapHopResume < 0) then MapHopResume := StrToIntDef(V, 1);
+      end;
+    end;
+  end;
+  L.Free;
+end;
+
+procedure ScanMapK();
+var L: TStringList;
+  i, n: integer;
+  S, R: string;
+begin
+  MapWay := '';
+  MapOwnHops := false;
+  MapGkNpc := 0;
+  MapGkX := 0;
+  MapGkY := 0;
+  MapGkZ := 0;
+  MapHopN := -1;
+  MapHopResume := -1;
+  MapGeo := -1;
+  MapGeoSlope := 0;
+  MapTeleport := '';
+  if CfGrid = '' then exit;
+  if not FileExists(Script.Path + 'Nav\' + CfGrid) then exit;
+  L := TStringList.Create;
+  if ReadText(Script.Path + 'Nav\' + CfGrid, L) then
+    for i := 0 to L.Count - 1 do begin
+      S := L[i];
+      if Copy(S, 1, 2) <> 'K ' then continue;
+      if Copy(S, 1, 11) = 'K teleport ' then MapTeleport := Trim(Copy(S, 12, Length(S)))
+      else if Copy(S, 1, 5) = 'K gk ' then begin
+        R := Trim(Copy(S, 6, Length(S)));
+        MapGkNpc := FInt(R, 0, ' ', 0);
+        MapGkX := FInt(R, 1, ' ', 0);
+        MapGkY := FInt(R, 2, ' ', 0);
+        MapGkZ := FInt(R, 3, ' ', 0);
+      end
+      else if Copy(S, 1, 6) = 'K hop ' then begin
+        if MapHopN < 0 then MapHopN := 0;
+        if MapHopN < MAX_HOPS then begin
+          R := Trim(Copy(S, 7, Length(S)));
+          MapHopNpc[MapHopN] := FInt(R, 0, '|', 0);
+          MapHopX[MapHopN] := FInt(Trim(Fld(R, 1, '|')), 0, ' ', 0);
+          MapHopY[MapHopN] := FInt(Trim(Fld(R, 1, '|')), 1, ' ', 0);
+          MapHopZ[MapHopN] := FInt(Trim(Fld(R, 1, '|')), 2, ' ', 0);
+          MapHopBp[MapHopN] := Trim(Fld(R, 2, '|'));
+          Inc(MapHopN);
+        end;
+      end
+      else if Copy(S, 1, 13) = 'K hop_resume ' then MapHopResume := StrToIntDef(Trim(Copy(S, 14, Length(S))), 1)
+      else if Copy(S, 1, 6) = 'K geo ' then MapGeo := StrToIntDef(Trim(Copy(S, 7, Length(S))), 0)
+      else if Copy(S, 1, 12) = 'K geo_slope ' then begin
+        n := StrToIntDef(Trim(Copy(S, 13, Length(S))), 0);
+        if n > 0 then MapGeoSlope := Clamp(n, 16, 64);
+      end
+      else if Copy(S, 1, 6) = 'K way ' then MapWay := Trim(Copy(S, 7, Length(S)));
+    end;
+  L.Free;
+  MapOwnHops := MapHopN >= 0;
+  if MapWay <> '' then ApplyWay(MapWay);       // the named way fills what the map left unsaid
+end;
+
+function EffGeo(): boolean;
+begin
+  result := CfGeo or (MapGeo = 1);
+end;
+
+function EffSlope(): integer;
+begin
+  if MapGeoSlope > 0 then result := MapGeoSlope else result := CfGeoSlope;
+end;
+
+function EffHopResume(): boolean;
+begin
+  result := MapHopResume <> 0;             // unset = on
+end;
+
 procedure CheckCfg();
 var L: TStringList;
   OldGrid, OldVer: string;
+  OldGeo: boolean;
+  OldSlope: integer;
 begin
   L := TStringList.Create;
   if not ReadText(CfgPath, L) then begin
@@ -1974,10 +2474,25 @@ begin
   CfgText := L.Text;
   OldGrid := CfGrid;
   OldVer := CfGridVer;
+  OldGeo := EffGeo();
+  OldSlope := EffSlope();
   LoadCfg(L);
   L.Free;
   CfgReadAt := FormatDateTime('hh:nn:ss', Now);
-  if (CfGrid <> OldGrid) or (CfGridVer <> OldVer) or (not MapTried) then MapWanted := true;
+  if (CfGrid <> OldGrid) or (CfGridVer <> OldVer) or (not MapTried) then begin
+    if CfGrid <> OldGrid then HaveRet := false;      // another map: its anchor is not ours
+    ScanMapK();                                      // the map's own way (teleport, gk, hops, geo) re-read
+    if EffGeo() then begin                           // geo rules the movement: the new boundary comes with the next window
+      GeoSeq := '';
+      GeoLoadedSeq := '';
+    end else MapWanted := true;
+  end;
+  if (EffGeo() <> OldGeo) or (EffSlope() <> OldSlope) then begin   // geo / slope toggled: a fresh window / back to the map
+    GeoSeq := '';
+    GeoLoadedSeq := '';
+    GeoWarned := false;
+    if not EffGeo() then MapWanted := true;
+  end;
   if CfDebug and (not LogOn()) then begin
     LogStart(Tag);
     Say('[PvE]', 'Debug log: ' + LogFile(), 0);
@@ -1998,13 +2513,276 @@ begin
   end else if (not CfRun) and RunOn then PauseRun('paused on the panel');
 end;
 
+// ===================== geodata movement (geo=1, no drawn map) =====================
+
+function GeoFile(): string;
+begin
+  result := 'geo_' + Tag + '.navgrid';
+end;
+
+// the picked map used as the farm boundary; a bot's own geo window is never one (it would clip itself)
+function BoundaryGrid(): string;
+begin
+  result := CfGrid;
+  if LowerCase(Copy(result, 1, 4)) = 'geo_' then result := '';
+end;
+
+// the V line of a built window (the panel sets it to our request's seq)
+function GeoVerOf(Path: string): string;
+var L: TStringList;
+  i: integer;
+  S: string;
+begin
+  result := '';
+  if not FileExists(Path) then exit;
+  L := TStringList.Create;
+  if ReadText(Path, L) then
+    for i := 0 to 4 do begin
+      if i >= L.Count then break;
+      S := L[i];
+      if Copy(S, 1, 2) = 'V ' then begin
+        result := Trim(Copy(S, 3, 40));
+        break;
+      end;
+    end;
+  L.Free;
+end;
+
+// ===================== the map =====================
+
+procedure LoadMap();
+var L: TStringList;
+  i, i2, k2, SumX, SumY: integer;
+  S, K, F, MapName: string;
+begin
+  MapWanted := false;
+  MapTried := true;
+  NavReset();
+  MapOk := false;
+  SpotN := 0;
+  SpotIdx := -1;
+  HasSafe := false;
+  MapTeleport := '';
+  MapGeoFar := false;
+  RoamOn := false;
+  RmN := 0;
+  RmPtN := 0;
+  CurRoom := -1;
+  LastRoom := -1;
+  RoomsTold := false;
+  MapName := CfGrid;
+  MapVer := CfGridVer;
+  if EffGeo() then begin                    // geodata movement: the panel's window stands in for the map
+    MapName := GeoFile();                     // (a picked map rode along in the window: its boundary and extras)
+    MapVer := GeoLoadedSeq;
+    if not FileExists(Script.Path + 'Nav\' + MapName) then begin
+      MapFile := MapName;
+      MapMsg := 'geo: waiting for the window (PvePanel.exe cuts it out of data\geodata)';
+      exit;
+    end;
+  end;
+  MapFile := MapName;
+  if MapName = '' then begin
+    MapMsg := 'no map: farming within ' + IntToStr(CfRadius) + ' of where it started';
+    exit;
+  end;
+  F := Script.Path + 'Nav\' + MapName;
+  if not FileExists(F) then begin
+    MapMsg := 'no file Nav\' + MapName;
+    Say('[Map]', 'No map file ' + F, 255);
+    exit;
+  end;
+  What := 'loading the map ' + MapName;
+  DumpState();                                // the page sees it before a long build
+  Say('[Map]', 'Loading ' + MapName, 0);
+  NavSetGrid(MapName);
+  NavBuild();
+  MapOk := NavGridIs(MapName);
+  // its farm spots (F x y z) and the safe point (S x y z): roam points / where to rebuff
+  L := TStringList.Create;
+  if ReadText(F, L) then
+    for i := 0 to L.Count - 1 do begin
+      S := L[i];
+      K := Copy(S, 1, 2);
+      if (K = 'F ') and (SpotN < MAX_SPOTS) then begin
+        SpotX[SpotN] := FInt(S, 1, ' ', 0);
+        SpotY[SpotN] := FInt(S, 2, ' ', 0);
+        SpotZ[SpotN] := FInt(S, 3, ' ', 0);
+        SpotRoom[SpotN] := UpperCase(Trim(Fld(S, 4, ' ')));
+        Inc(SpotN);
+      end else if (K = 'Q ') and (RmN < 24) then begin
+        // Q name min mode prio x y x y ... (the editor's rooms)
+        RmName[RmN] := Trim(Fld(S, 1, ' '));
+        RmMin[RmN] := Clamp(FInt(S, 2, ' ', 4), 1, 99);
+        RmMode[RmN] := UpperCase(Trim(Fld(S, 3, ' ')));
+        if (RmMode[RmN] <> 'SINGLE') and (RmMode[RmN] <> 'AUTO') then RmMode[RmN] := 'PACK';
+        RmPrio[RmN] := Clamp(FInt(S, 4, ' ', 1), 1, 9);
+        RmOff[RmN] := RmPtN;
+        RmCnt[RmN] := 0;
+        i2 := 5;
+        while (RmPtN < 599) and (Trim(Fld(S, i2 + 1, ' ')) <> '') do begin
+          RmPX[RmPtN] := FInt(S, i2, ' ', 0);
+          RmPY[RmPtN] := FInt(S, i2 + 1, ' ', 0);
+          Inc(RmPtN);
+          Inc(RmCnt[RmN]);
+          i2 := i2 + 2;
+        end;
+        if RmCnt[RmN] >= 3 then Inc(RmN) else RmPtN := RmOff[RmN];
+      end else if K = 'S ' then begin
+        SafeX := FInt(S, 1, ' ', 0);
+        SafeY := FInt(S, 2, ' ', 0);
+        SafeZ := FInt(S, 3, ' ', 0);
+        HasSafe := true;
+      end else if Copy(S, 1, 11) = 'K teleport ' then MapTeleport := Trim(Copy(S, 12, Length(S)))
+      else if Copy(S, 1, 10) = 'K geo_far ' then MapGeoFar := true;
+    end;
+  L.Free;
+  // the anchor of a room: its bound farm spot (F ... ROOM), else the middle of its polygon
+  for i := 0 to RmN - 1 do begin
+    SumX := 0;
+    SumY := 0;
+    for k2 := RmOff[i] to RmOff[i] + RmCnt[i] - 1 do begin
+      SumX := SumX + RmPX[k2];
+      SumY := SumY + RmPY[k2];
+    end;
+    RmAX[i] := SumX div RmCnt[i];
+    RmAY[i] := SumY div RmCnt[i];
+    for k2 := 0 to SpotN - 1 do
+      if (SpotRoom[k2] <> '') and (SpotRoom[k2] = UpperCase(RmName[i])) then begin
+        RmAX[i] := SpotX[k2];
+        RmAY[i] := SpotY[k2];
+        break;
+      end;
+    RmSeenAt[i] := GetTickCount;               // fresh start: nothing counts as forgotten yet
+    RmAvoidTil[i] := 0;
+  end;
+  ScanMapK();                                 // the way of the BOUNDARY map (K lines + its named way) is the
+                                              // truth: the loaded geo window must not wipe what it resolved
+  // the return anchor is remembered while a window still carries one (a town window has none)
+  if SpotN > 0 then begin
+    RetX := SpotX[0];
+    RetY := SpotY[0];
+    RetZ := SpotZ[0];
+    HaveRet := true;
+  end else if HasSafe then begin
+    RetX := SafeX;
+    RetY := SafeY;
+    RetZ := SafeZ;
+    HaveRet := true;
+  end;
+  if MapOk then begin
+    if EffGeo() then begin
+      MapMsg := 'geo window round ' + IntToStr(GeoCX) + ' ' + IntToStr(GeoCY) + ' (follows the character)';
+      if CfGrid <> '' then MapMsg := MapMsg + ' inside ' + CfGrid + ': ' + IntToStr(SpotN) + ' spots, ' + IntToStr(RmN) + ' rooms';
+    end else begin
+      MapMsg := 'map ' + MapName + ': ' + IntToStr(SpotN) + ' farm spots';
+      if RmN > 0 then MapMsg := MapMsg + ', ' + IntToStr(RmN) + ' rooms';
+      if HasSafe then MapMsg := MapMsg + ', a safe point';
+    end;
+  end else MapMsg := 'the map ' + MapName + ' did not load';
+  Say('[Map]', MapMsg, 0);
+  if not RunOn then What := 'paused - start it on the panel';
+end;
+
+// ask the panel for the walkable window round us; load it once built; a new one when the character
+// nears the edge or changes the floor. The request file survives a panel restart: picked up then.
+procedure GeoTick();
+var UX, UY, UZ: integer;
+  L: TStringList;
+  S: string;
+  Need: boolean;
+begin
+  if not EffGeo() then exit;
+  if User.Dead then exit;
+  UX := User.X;
+  UY := User.Y;
+  UZ := User.Z;
+  Need := GeoSeq = '';
+  if not Need then Need := Dist2D(GeoCX, GeoCY) > GEO_EDGE;
+  // the z of another floor (the client flips layers under a roof / on stairs): re-ask only when it holds
+  if (not Need) and (Abs(UZ - GeoCZ) > GEO_ZDIFF) then begin
+    if GeoZAt = 0 then GeoZAt := GetTickCount
+    else if GetTickCount - GeoZAt > 2000 then Need := true;
+  end else GeoZAt := 0;
+  // standing off the green (dropped into a pit after a chase, teleported): the window is cut anew
+  // FROM where we stand - its reachability walk starts under our feet, so the pit opens up.
+  // Already re-anchored right here and still off the green: asking again changes nothing - wait
+  if (not Need) and MapOk and (GeoLoadedSeq = GeoSeq) and (not NavGridFree(UX, UY)) and
+     (Dist2D(GeoCX, GeoCY) > 150) then begin
+    if GeoOffAt = 0 then GeoOffAt := GetTickCount
+    else if GetTickCount - GeoOffAt > 2000 then Need := true;
+  end else GeoOffAt := 0;
+  if Need and (GetTickCount - GeoAskAt > 3000) then begin
+    GeoAskAt := GetTickCount;
+    GeoSeq := IntToStr(GetTickCount);
+    GeoCX := UX;
+    GeoCY := UY;
+    GeoCZ := UZ;
+    // seq|tag|x|y|z|half|boundary (the picked map; may be empty)|slope (flat ground preference)
+    S := GeoSeq + '|' + Tag + '|' + IntToStr(UX) + '|' + IntToStr(UY) + '|' + IntToStr(UZ) + '|' + IntToStr(GEO_HALF) +
+      '|' + BoundaryGrid() + '|' + IntToStr(EffSlope());
+    L := TStringList.Create;
+    L.Add(S);
+    WriteText(Script.Path + 'cfg\geo_' + Tag + '.req', L);
+    L.Free;
+    Dbg('[Geo]', 'window asked round ' + IntToStr(UX) + ' ' + IntToStr(UY));
+  end;
+  if (GeoSeq <> '') and (GeoSeq <> GeoLoadedSeq) then begin
+    if GetTickCount - GeoChkAt < 700 then exit;
+    GeoChkAt := GetTickCount;
+    if GeoVerOf(Script.Path + 'Nav\' + GeoFile()) = GeoSeq then begin
+      GeoLoadedSeq := GeoSeq;
+      GeoWarned := false;
+      MapWanted := true;
+      Say('[Geo]', 'Geodata window round ' + IntToStr(GeoCX) + ' ' + IntToStr(GeoCY) + ' is ready - loading', 0);
+    end else if (not GeoWarned) and (GetTickCount - GeoAskAt > 15000) then begin
+      GeoWarned := true;
+      Say('[Geo]', 'No window from the panel for 15 s: is PvePanel.exe running, is the geodata in PvePanel\data\geodata?', 128);
+    end;
+  end;
+end;
+
+// the bypass sniffer only while the Tools page is open: the panel beats cfg\sniff.pve every 2 s
+// there; a fresh beat turns the packet hooks on (once - they cannot be taken back, the handler
+// just exits after), no beat for 10 s turns the handling off. A bot standing for hours does not
+// chew packets for a page nobody looks at
+procedure SniffTick();
+var L: TStringList;
+  NewOn: boolean;
+begin
+  if (SniffChkAt <> 0) and (GetTickCount - SniffChkAt < 2000) then exit;
+  SniffChkAt := GetTickCount;
+  L := TStringList.Create;
+  if ReadText(Script.Path + 'cfg\sniff.pve', L) then
+    if L.Text <> SniffTxt then begin
+      SniffTxt := L.Text;
+      SniffSeenAt := GetTickCount;
+    end;
+  L.Free;
+  NewOn := (SniffSeenAt <> 0) and (GetTickCount - SniffSeenAt < 10000);
+  if NewOn and (not SniffHooked) then begin
+    SniffHooked := true;
+    Engine.SendActID(2);                   // packet hooks on: OnCliPacket catches the bypasses
+  end;
+  if NewOn <> SniffOn then begin
+    SniffOn := NewOn;
+    if SniffOn then Say('[Tools]', 'The bypass sniffer is on (the Tools page is open)', 0)
+    else Say('[Tools]', 'The bypass sniffer is off (the Tools page closed)', 0);
+  end;
+end;
+
 // the settings, the live file, the state, the debug log - every loop, the blocking runs too
 procedure Service();
 begin
   if GetTickCount - CfgAt >= CFG_MS then begin
     CfgAt := GetTickCount;
     CheckCfg();
+    GeoTick();
+    if MapWanted then LoadMap();     // blocking runs too: the geo window keeps up while we travel
   end;
+  CheckFriends();                    // the global never-alert list (friends.pve), re-read when changed
+  ChatTick();                        // PM / white chat alerts: on pause and in blocking runs too
+  SniffTick();                       // the bypass sniffer only while the Tools page is open
   if GetTickCount - LiveAt >= LIVE_MS then begin
     LiveAt := GetTickCount;
     LiveTick();
@@ -2023,65 +2801,17 @@ begin
   result := RunOn and (not User.Dead);
 end;
 
-// ===================== the map =====================
-
-procedure LoadMap();
-var L: TStringList;
-  i: integer;
-  S, K, F: string;
+// a wait inside a blocking run that keeps the panel fed (the long raw Delays of the teleports made
+// the page say "bot silent" for 10+ s): the state / live files are still written while we stand
+procedure PDelay(MS: integer);
+var T: cardinal;
 begin
-  MapWanted := false;
-  MapTried := true;
-  NavReset();
-  MapOk := false;
-  SpotN := 0;
-  SpotIdx := -1;
-  HasSafe := false;
-  MapTeleport := '';
-  RoamOn := false;
-  MapFile := CfGrid;
-  MapVer := CfGridVer;
-  if CfGrid = '' then begin
-    MapMsg := 'no map: farming within ' + IntToStr(CfRadius) + ' of where it started';
-    exit;
+  T := GetTickCount;
+  Service();
+  while GetTickCount - T < cardinal(MS) do begin
+    Delay(100);
+    Service();
   end;
-  F := Script.Path + 'Nav\' + CfGrid;
-  if not FileExists(F) then begin
-    MapMsg := 'no file Nav\' + CfGrid;
-    Say('[Map]', 'No map file ' + F, 255);
-    exit;
-  end;
-  What := 'loading the map ' + CfGrid;
-  DumpState();                                // the page sees it before a long build
-  Say('[Map]', 'Loading ' + CfGrid, 0);
-  NavSetGrid(CfGrid);
-  NavBuild();
-  MapOk := NavGridIs(CfGrid);
-  // its farm spots (F x y z) and the safe point (S x y z): roam points / where to rebuff
-  L := TStringList.Create;
-  if ReadText(F, L) then
-    for i := 0 to L.Count - 1 do begin
-      S := L[i];
-      K := Copy(S, 1, 2);
-      if (K = 'F ') and (SpotN < MAX_SPOTS) then begin
-        SpotX[SpotN] := FInt(S, 1, ' ', 0);
-        SpotY[SpotN] := FInt(S, 2, ' ', 0);
-        SpotZ[SpotN] := FInt(S, 3, ' ', 0);
-        Inc(SpotN);
-      end else if K = 'S ' then begin
-        SafeX := FInt(S, 1, ' ', 0);
-        SafeY := FInt(S, 2, ' ', 0);
-        SafeZ := FInt(S, 3, ' ', 0);
-        HasSafe := true;
-      end else if Copy(S, 1, 11) = 'K teleport ' then MapTeleport := Trim(Copy(S, 12, Length(S)));
-    end;
-  L.Free;
-  if MapOk then begin
-    MapMsg := 'map ' + CfGrid + ': ' + IntToStr(SpotN) + ' farm spots';
-    if HasSafe then MapMsg := MapMsg + ', a safe point';
-  end else MapMsg := 'the map ' + CfGrid + ' did not load';
-  Say('[Map]', MapMsg, 0);
-  if not RunOn then What := 'paused - start it on the panel';
 end;
 
 // ===================== targets =====================
@@ -2186,6 +2916,75 @@ begin
   SeenReady := true;
 end;
 
+// ===================== rooms: the geometry and the counts (the engine runs in RoomsTick) =====================
+
+// the point is inside room k's polygon (even-odd)
+function RmInside(k, X, Y: integer): boolean;
+var i, j, a, b: integer;
+  AXv, AYv, BXv, BYv: double;
+begin
+  result := false;
+  a := RmOff[k];
+  b := RmOff[k] + RmCnt[k] - 1;
+  j := b;
+  for i := a to b do begin
+    AXv := RmPX[i];
+    AYv := RmPY[i];
+    BXv := RmPX[j];
+    BYv := RmPY[j];
+    if ((AYv > Y) <> (BYv > Y)) and (X < (BXv - AXv) * (Y - AYv) / (BYv - AYv) + AXv) then result := not result;
+    j := i;
+  end;
+end;
+
+// at the room: inside it, or at its anchor just outside (a farm spot in the passage)
+function AtRoom(k: integer): boolean;
+var UX, UY: integer;
+begin
+  UX := User.X;
+  UY := User.Y;
+  result := RmInside(k, UX, UY) or (Dist2D(RmAX[k], RmAY[k]) <= 300);
+end;
+
+// the free mobs of room k: alive, farmable, inside the polygon, not on us yet
+function RoomFree(k: integer): integer;
+var i, NX, NY, NZ: integer;
+begin
+  result := 0;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if NpcList(i).Dead then continue;
+    if IgnoredNpc(i) then continue;
+    if MobPrio(NpcList(i).ID) >= 9 then continue;
+    if CfSkipChamp and (NpcList(i).MaxHP > CfChampHP) then continue;
+    NZ := NpcList(i).Z;
+    if not HeightOk(NZ) then continue;
+    NX := NpcList(i).X;
+    NY := NpcList(i).Y;
+    if not RmInside(k, NX, NY) then continue;
+    if IsOnUs(i) then continue;
+    Inc(result);
+  end;
+end;
+
+// another player stands in the room (room_players: such a room is skipped)
+function RoomBusy(k: integer): boolean;
+var i, CX, CY: integer;
+begin
+  result := false;
+  if not CfRoomPlayers then exit;
+  for i := 0 to CharList.Count - 1 do begin
+    if i >= CharList.Count then break;
+    if CharList(i).Dead then continue;
+    CX := CharList(i).X;
+    CY := CharList(i).Y;
+    if RmInside(k, CX, CY) then begin
+      result := true;
+      exit;
+    end;
+  end;
+end;
+
 // a new target: alive, not "never", no champion (skip), on the map / the circle, in range, on our floor, not given up
 function Takeable(i: integer): boolean;
 var NX, NY, NZ, OID, MaxHP: integer;
@@ -2207,6 +3006,17 @@ begin
   if (not (CfMapHunt and MapOk)) and (Round(User.DistTo(NX, NY, NZ)) > CfTargetRange) then exit;
   result := OnArea(NX, NY, NZ);
   if not result then exit;
+  // geo with a boundary map: targets only INSIDE the area (the sight strip outside is for the
+  // line of sight alone; a mob out there is left alone unless it attacks us - the IsOnUs paths)
+  if EffGeo() and (BoundaryGrid() <> '') and MapOk then begin
+    result := NavWalkCell(NX, NY);
+    if not result then exit;
+  end;
+  // rooms: only the current room's mobs are taken / pulled (a mob on us is fought anywhere - IsOnUs paths)
+  if (CfFarm = 'rooms') and (RmN > 0) then begin
+    result := (CurRoom >= 0) and RmInside(CurRoom, NX, NY);
+    if not result then exit;
+  end;
   // not targeted while the map does not see it (behind a wall): taken once it shows up; the one we hit already is kept
   if MapOk and CfSeeFirst and (not ((OID = FightOID) and FightHit)) then result := MobVisible(OID, NX, NY);
 end;
@@ -2634,6 +3444,9 @@ begin
       CandL := Left;
     end;
   end;
+  // a reloading Repeat skill is pressed only just before it is ready: no packet hammering through
+  // the whole cooldown (it still fires the moment the reuse ends) - the plain attack fills the gap
+  if (Cand >= 0) and (CandL > REPEAT_AHEAD_MS) then Cand := -1;
   result := Cand;
 end;
 
@@ -3276,7 +4089,7 @@ begin
     end;
     What := 'buffing (try ' + IntToStr(Tries) + ')';
     SendBuffs();
-    Delay(2000);
+    PDelay(2000);
   end;
   Say('[Rebuff]', 'Buff received', 0);
   FightUntilOutOfCombat();
@@ -3337,8 +4150,8 @@ begin
     end;
     if (not Hit) and (Tgt = User.OID) and (CharList(i).Cast.EndTime > 0) then Hit := true;
     if not Hit then continue;
-    Nm := LowerCase(CharList(i).Name);
-    if Pos(',' + Nm + ',', CfNoAlert) > 0 then continue;
+    Nm := CharList(i).Name;
+    if IsNoAlert(Nm) then continue;
     if PvpOID = 0 then begin
       PvpOID := OID;
       PvpAt := GetTickCount + cardinal(CfPvpMin + Random(CfPvpMax - CfPvpMin + 1));
@@ -3392,8 +4205,7 @@ end;
 
 function TeleportBp(): string;
 begin
-  result := CfTeleport;
-  if result = '' then result := MapTeleport;
+  result := MapTeleport;                   // the map says how to get there (its K teleport / its named way)
 end;
 
 // where the farm starts: the first farm spot of the map, else its safe point; false = neither
@@ -3408,6 +4220,10 @@ begin
     X := SafeX;
     Y := SafeY;
     Z := SafeZ;
+  end else if HaveRet then begin     // the geo window around town has no spot: the remembered one
+    X := RetX;
+    Y := RetY;
+    Z := RetZ;
   end else result := false;
 end;
 
@@ -3430,6 +4246,12 @@ var UX, UY, X, Y, Z: integer;
 begin
   result := false;
   if not MapOk then exit;
+  // geo: the loaded window follows the character, so his cell is always walkable and says nothing;
+  // the window itself says the zone is beyond its reach (K geo_far) - the spot (the zone) says how far
+  if EffGeo() and MapGeoFar then begin
+    if SpotPos(X, Y, Z) then result := Dist2D(X, Y) > TRAVEL_FAR;
+    exit;
+  end;
   UX := User.X;
   UY := User.Y;
   if NavGridFree(UX, UY) then exit;
@@ -3594,23 +4416,31 @@ end;
 // a second gatekeeper - any number)
 function HopCount(): integer;
 begin
-  result := 1 + HopN;
+  result := 1;                               // hop 0 is always the gatekeeper + the teleport
+  if MapHopN > 0 then result := 1 + MapHopN;
 end;
 
 procedure HopGet(k: integer; var Npc, X, Y, Z: integer; var Bp: string);
 begin
   if k = 0 then begin
-    Npc := CfGkNpc;
-    X := CfGkX;
-    Y := CfGkY;
-    Z := CfGkZ;
+    if MapGkNpc > 0 then begin               // the map's gatekeeper (K gk / the named way), else Aden
+      Npc := MapGkNpc;
+      X := MapGkX;
+      Y := MapGkY;
+      Z := MapGkZ;
+    end else begin
+      Npc := GK_ID;
+      X := GK_X;
+      Y := GK_Y;
+      Z := GK_Z;
+    end;
     Bp := TeleportBp();
   end else begin
-    Npc := HopNpc[k - 1];
-    X := HopX[k - 1];
-    Y := HopY[k - 1];
-    Z := HopZ[k - 1];
-    Bp := HopBp[k - 1];
+    Npc := MapHopNpc[k - 1];
+    X := MapHopX[k - 1];
+    Y := MapHopY[k - 1];
+    Z := MapHopZ[k - 1];
+    Bp := MapHopBp[k - 1];
   end;
 end;
 
@@ -3633,6 +4463,7 @@ end;
 // no bypass = the walk alone. true = done (the bypass really moved us away from where we stood)
 function DoHop(k: integer): boolean;
 var i, Npc, HX, HY, HZ, NpcOID, Tries, FX, FY: integer;
+  T: cardinal;
   Bp, Lb: string;
 begin
   result := false;
@@ -3663,53 +4494,60 @@ begin
       end;
       if NpcOID = 0 then begin
         Say('[Return]', Lb + ': the NPC ' + IntToStr(Npc) + ' is not near (page Map: Way back)', 128);
-        Delay(2000);
+        PDelay(2000);
         continue;
       end;
       Engine.SetTarget(NpcOID);
-      Delay(RandIn(600, 1200));
+      PDelay(RandIn(300, 600));
       if not Engine.DlgOpen(Npc) then begin
         Say('[Return]', Lb + ': could not open its dialog', 128);
-        Delay(2000);
+        PDelay(1500);
         continue;
       end;
-      Delay(RandIn(1200, 2000));
+      PDelay(RandIn(500, 900));
       Engine.DlgSel(0);                // as the old scripts: the dialog's first page
-      Delay(RandIn(1500, 2500));
+      PDelay(RandIn(600, 1100));
     end;
     Engine.BypassToServer(Bp);
-    Delay(1500);
+    PDelay(700);
     Engine.ConfirmDialog(true);
-    Delay(4000);
+    // the landing is watched, not slept through: on at once when the jump shows (up to 6 s)
+    T := GetTickCount;
+    while (GetTickCount - T < 6000) and KeepOn() and (Dist2D(FX, FY) <= 600) do PDelay(250);
     if Dist2D(FX, FY) > 600 then begin
       Say('[Return]', Lb + ': teleported', 128);
       result := true;
       exit;
     end;
     Say('[Return]', Lb + ': try ' + IntToStr(Tries) + ' failed', 128);
-    Delay(2000);
+    PDelay(1500);
   end;
 end;
 
-// the buffer in town (all buffs are gone after a death): its bypasses until the watched buff is on
+// the buffer in town: its bypasses EVERY time we pass through - a death wipes the buffs, and a
+// half-spent set is refreshed for free while we stand here anyway (never run the chain bare)
 procedure TownBuff();
 var Tries: integer;
+  T: cardinal;
 begin
   if (CfRebuffID = 0) or (CfRebuffBpN = 0) then exit;
   Tries := 0;
-  while BuffLow() and KeepOn() and (Tries < 10) do begin
+  repeat
     Inc(Tries);
     What := 'buffing in town (try ' + IntToStr(Tries) + ')';
     SendBuffs();
-    Delay(2000);
-  end;
-  if BuffLow() then Say('[Return]', 'No buff ' + IntToStr(CfRebuffID) + ' after ' + IntToStr(Tries) + ' tries - on anyway', 128);
+    // the buff is watched, not slept through: on at once when it shows (up to 2 s)
+    T := GetTickCount;
+    while (GetTickCount - T < 2000) and KeepOn() and (not BuffOn(CfRebuffID)) do PDelay(250);
+  until (not KeepOn()) or BuffOn(CfRebuffID) or (Tries >= 10);
+  if not BuffOn(CfRebuffID) then
+    Say('[Return]', 'No buff ' + IntToStr(CfRebuffID) + ' after ' + IntToStr(Tries) + ' tries - on anyway', 128);
 end;
 
 // the way back to the spot (death = return, up in town / started far from the map): Aden -> the buffer, the supplies ->
 // the hops (the gatekeeper + the teleport, then every hop= line) -> the rail from the landing point -> the spot. True = there
 function ReturnToSpot(): boolean;
-var X, Y, Z, k, StartK, Npc, HX, HY, HZ: integer;
+var X, Y, Z, k, StartK, Npc, HX, HY, HZ, Tries, D, LastD: integer;
   Bp: string;
 begin
   result := false;
@@ -3725,7 +4563,7 @@ begin
   // already standing at one of the extra hops (its NPC is in sight): the chain goes on right from
   // there - no Aden, no earlier hops. The LAST such hop wins (it is the closest to the spot)
   StartK := 0;
-  if CfHopResume then
+  if EffHopResume() then
     for k := HopCount() - 1 downto 1 do begin
       Npc := 0; HX := 0; HY := 0; HZ := 0; Bp := '';
       HopGet(k, Npc, HX, HY, HZ, Bp);
@@ -3734,9 +4572,11 @@ begin
         break;
       end;
     end;
-  if StartK > 0 then
-    Say('[Return]', '=== Back to the spot: the NPC of hop ' + IntToStr(StartK + 1) + ' is in sight - from there, no Aden ===', 128)
-  else begin
+  if StartK > 0 then begin
+    Say('[Return]', '=== Back to the spot: the NPC of hop ' + IntToStr(StartK + 1) + ' is in sight - from there, no Aden ===', 128);
+    TownBuff();                      // the buffs go with every pass, the shortcut included
+    if not KeepOn() then exit;
+  end else begin
     if TeleportBp() = '' then begin
       PauseRun('the way back: no teleport to the spot (page Map)');
       exit;
@@ -3746,7 +4586,7 @@ begin
       if KeepOn() then PauseRun('the way back: could not get to Aden');
       exit;
     end;
-    Delay(RandIn(1500, 4000));
+    Delay(RandIn(800, 1800));
     TownBuff();
     if not KeepOn() then exit;
     BuySupplies();
@@ -3757,15 +4597,27 @@ begin
       if KeepOn() then PauseRun('the way back: hop ' + IntToStr(k + 1) + ' of ' + IntToStr(HopCount()) + ' failed');
       exit;
     end;
-    Delay(RandIn(2000, 4000));
+    Delay(RandIn(700, 1500));
     if not KeepOn() then exit;
   end;
   RailWalk();
   if not KeepOn() then exit;
-  if not RunTo(X, Y, Z, PATH_REACHED, MapOk, 180000, 'to the spot') then begin
-    if not KeepOn() then exit;
-    Say('[Return]', 'The spot not reached - farming from here', 128);
-  end else Say('[Return]', 'At the spot', 128);
+  // the last leg can be long with no rail (geo): legs of runs, the window re-anchoring between them
+  // (Service loads it mid-run) - given up only when a leg no longer gets us closer
+  Tries := 0;
+  LastD := Dist2D(X, Y) + 1000;
+  while (not RunTo(X, Y, Z, PATH_REACHED, MapOk, 120000, 'to the spot')) and KeepOn() do begin
+    Inc(Tries);
+    D := Dist2D(X, Y);
+    if (Tries >= 6) or (D >= LastD - 300) then begin
+      Say('[Return]', 'The spot not reached - farming from here', 128);
+      break;
+    end;
+    LastD := D;
+    PDelay(1500);
+  end;
+  if not KeepOn() then exit;
+  if Dist2D(X, Y) <= PATH_REACHED then Say('[Return]', 'At the spot', 128);
   RebuffDraw();
   NavStepReset();
   Phase := 'farm';
@@ -3927,26 +4779,60 @@ begin
   end;
 end;
 
-// the nearest free mob (a target, not on us yet), Exclude left out; 0 = none
+// the next mob to pull, Exclude left out; 0 = none. Plain: the nearest free one. Smart (pull_smart,
+// the default): the free mobs round a candidate weigh it - the run goes pile to pile instead of
+// zigzagging to lone stragglers, and the gather ends near the next pile by itself
 function PullPickMob(Exclude: integer): integer;
-var i, NX, NY, NZ: integer;
-  D, BestD: double;
+var i, j, M, Neigh: integer;
+  D, DX, DY, Sc, BestSc: double;
 begin
   result := 0;
-  BestD := 1E18;
+  // the free mobs of this tick once (Takeable is not cheap); the weighing below is pure arithmetic
+  M := 0;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if M > 199 then break;
+    if not Takeable(i) then continue;
+    if IsOnUs(i) then continue;
+    if NpcList(i).OID = Exclude then continue;
+    PkFOID[M] := NpcList(i).OID;
+    PkFX[M] := NpcList(i).X;
+    PkFY[M] := NpcList(i).Y;
+    Inc(M);
+  end;
+  BestSc := -1;
+  for i := 0 to M - 1 do begin
+    D := Dist2D(PkFX[i], PkFY[i]);
+    if CfPullSmart then begin
+      Neigh := 0;
+      for j := 0 to M - 1 do begin
+        if j = i then continue;
+        DX := PkFX[j] - PkFX[i];
+        DY := PkFY[j] - PkFY[i];
+        if DX * DX + DY * DY <= PULL_DENS_R * PULL_DENS_R then Inc(Neigh);
+      end;
+      Sc := (1 + Neigh) * 100000.0 / (D + 200);
+    end else Sc := 1000000000.0 - D;
+    if Sc > BestSc then begin
+      BestSc := Sc;
+      result := PkFOID[i];
+    end;
+  end;
+end;
+
+// the free mobs (a target, not on us) within R of me - worth the big mass taunt?
+function PullFreeNear(R: integer): integer;
+var i, NX, NY, NZ: integer;
+begin
+  result := 0;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
     if not Takeable(i) then continue;
     if IsOnUs(i) then continue;
-    if NpcList(i).OID = Exclude then continue;
     NX := NpcList(i).X;
     NY := NpcList(i).Y;
     NZ := NpcList(i).Z;
-    D := User.DistTo(NX, NY, NZ);
-    if D < BestD then begin
-      BestD := D;
-      result := NpcList(i).OID;
-    end;
+    if User.DistTo(NX, NY, NZ) <= R then Inc(result);
   end;
 end;
 
@@ -4005,17 +4891,202 @@ begin
   LastActAt := GetTickCount;
 end;
 
+// ===================== rooms: which room now (farm=rooms) =====================
+// The old farm's way: the fullest room first (with its own minimum, prio weighs it), farmed empty by its
+// own mode (PACK / AUTO: pull the whole room; SINGLE: one by one), then the next; "turn" walks them in the
+// drawn order. Nowhere enough - wait, and a room unseen too long is visited to look at its respawn.
+
+procedure RoomRecount();
+var k: integer;
+begin
+  if (RmCountAt <> 0) and (GetTickCount - RmCountAt < 1500) then exit;
+  RmCountAt := GetTickCount;
+  for k := 0 to RmN - 1 do RmFree[k] := RoomFree(k);
+end;
+
+function RoomChoose(Excl: integer): integer;
+var k, Sc, BestSc: integer;
+  D, BestD: double;
+begin
+  result := -1;
+  BestSc := 0;
+  BestD := 1E18;
+  for k := 0 to RmN - 1 do begin
+    if k = Excl then continue;
+    if GetTickCount < RmAvoidTil[k] then continue;
+    if RmFree[k] < RmMin[k] then continue;
+    if RoomBusy(k) then continue;
+    Sc := RmFree[k] * RmPrio[k];
+    D := Dist2D(RmAX[k], RmAY[k]);
+    if (Sc > BestSc) or ((Sc = BestSc) and (D < BestD)) then begin
+      result := k;
+      BestSc := Sc;
+      BestD := D;
+    end;
+  end;
+end;
+
+// in the drawn order: the next room after the last one, the busy / set-aside ones skipped
+function RoomNext(): integer;
+var k, n: integer;
+begin
+  result := -1;
+  for n := 1 to RmN do begin
+    k := (LastRoom + n) mod RmN;
+    if k < 0 then k := k + RmN;
+    if GetTickCount < RmAvoidTil[k] then continue;
+    if RoomBusy(k) then continue;
+    result := k;
+    exit;
+  end;
+end;
+
+// the room not looked at the longest (beyond room_look s): its mobs show only near, so go and see
+function RoomStalest(): integer;
+var k: integer;
+  Best: cardinal;
+begin
+  result := -1;
+  Best := 0;
+  for k := 0 to RmN - 1 do begin
+    if GetTickCount < RmAvoidTil[k] then continue;
+    if GetTickCount - RmSeenAt[k] < cardinal(CfRoomLook) * 1000 then continue;
+    if RoomBusy(k) then continue;
+    if (result < 0) or (RmSeenAt[k] < Best) then begin
+      result := k;
+      Best := RmSeenAt[k];
+    end;
+  end;
+end;
+
+procedure RoomDone(Why: string);
+begin
+  if CurRoom < 0 then exit;
+  Say('[Room]', 'Room ' + RmName[CurRoom] + ': ' + Why, 0);
+  LastRoom := CurRoom;
+  CurRoom := -1;
+  RoomHadMobs := false;
+  RoomPauseTil := GetTickCount + cardinal(RandIn(CfRoomWaitMin, CfRoomWaitMax)) * 1000;
+end;
+
+// true = this tick is the rooms' walk / wait (no fight); false = farm as usual (constrained to the room)
+function RoomsTick(): boolean;
+var k, UZ: integer;
+begin
+  result := false;
+  if CfFarm <> 'rooms' then begin
+    CurRoom := -1;
+    exit;
+  end;
+  if RmN = 0 then begin
+    if not RoomsTold then begin
+      RoomsTold := true;
+      Say('[Room]', 'Farm type is Rooms, but the map has none - draw them in the editor (tool Room). Farming the whole map meanwhile', 128);
+    end;
+    exit;
+  end;
+  RoomRecount();
+  for k := 0 to RmN - 1 do
+    if Dist2D(RmAX[k], RmAY[k]) < 2000 then RmSeenAt[k] := GetTickCount;
+  if OnUsCount() > 0 then begin
+    if CurRoom >= 0 then RoomHadMobs := true;        // the pull / the fight own this tick
+    exit;
+  end;
+  if CurRoom >= 0 then begin
+    if RoomBusy(CurRoom) then begin
+      RmAvoidTil[CurRoom] := GetTickCount + 30000;
+      RoomDone('a player is inside - left for 30 s');
+    end else if AtRoom(CurRoom) and RoomHadMobs and (RoomFree(CurRoom) = 0) then
+      RoomDone('cleared');
+  end;
+  if CurRoom < 0 then begin
+    if GetTickCount < RoomPauseTil then begin
+      What := 'rooms: a breath before the next room';
+      result := true;
+      exit;
+    end;
+    if CfRoomOrder = 'turn' then k := RoomNext() else k := RoomChoose(-1);
+    if k < 0 then k := RoomStalest();
+    if (k < 0) and (LastRoom >= 0) and (GetTickCount >= RmAvoidTil[LastRoom]) and (not RoomBusy(LastRoom)) then
+      k := LastRoom;                                 // nowhere enough: wait in the last one
+    if k < 0 then begin
+      What := 'rooms: no room to go to (all busy)';
+      result := true;
+      exit;
+    end;
+    CurRoom := k;
+    RoomHadMobs := false;
+    Say('[Room]', 'To room ' + RmName[k] + ' (' + IntToStr(RmFree[k]) + ' mobs seen, min ' + IntToStr(RmMin[k]) + ')', 0);
+  end;
+  if not AtRoom(CurRoom) then begin
+    What := 'rooms: to room ' + RmName[CurRoom];
+    UZ := User.Z;
+    NavStep(RmAX[CurRoom], RmAY[CurRoom], UZ, MapOk);
+    result := true;
+    exit;
+  end;
+  RmSeenAt[CurRoom] := GetTickCount;
+  k := RoomFree(CurRoom);
+  RmFree[CurRoom] := k;
+  if k = 0 then begin
+    // nothing here now ("cleared" fired above when it had our mobs): move on or wait for the respawn
+    if CfRoomOrder = 'turn' then begin
+      RmAvoidTil[CurRoom] := GetTickCount + 15000;
+      RoomDone('empty, on to the next');
+      result := true;
+      exit;
+    end;
+    k := RoomChoose(CurRoom);
+    if k < 0 then k := RoomStalest();
+    if (k >= 0) and (k <> CurRoom) then begin
+      Say('[Room]', 'Room ' + RmName[CurRoom] + ' is empty - to room ' + RmName[k], 0);
+      LastRoom := CurRoom;
+      CurRoom := k;
+      RoomHadMobs := false;
+    end else What := 'rooms: room ' + RmName[CurRoom] + ' is empty, waiting for the respawn';
+    result := true;
+    exit;
+  end;
+  if (k < RmMin[CurRoom]) and (CfRoomOrder <> 'turn') and (not RoomHadMobs) then begin
+    // under its minimum on arrival: a fuller room wins (mid-fight the rest is finished off instead)
+    k := RoomChoose(CurRoom);
+    if k >= 0 then begin
+      RmAvoidTil[CurRoom] := GetTickCount + 15000;
+      RoomDone('only ' + IntToStr(RmFree[CurRoom]) + ' here (min ' + IntToStr(RmMin[CurRoom]) + '), room ' + RmName[k] + ' is fuller');
+      result := true;
+      exit;
+    end;
+  end;
+  RoomHadMobs := true;
+  // enough here: the pull (PACK / AUTO) or the one-by-one rotation take over, held inside this room
+end;
+
+// the pack machinery is on: farm=pack, or farm=rooms with the current room farmed as a pack
+function Packish(): boolean;
+begin
+  result := CfFarm = 'pack';
+  if (CfFarm = 'rooms') and (CurRoom >= 0) then
+    result := RmMode[CurRoom] <> 'SINGLE';           // AUTO farms as a pack too (the room's min said we came)
+end;
+
+// how many to gather: the pack size, or the WHOLE room (its own minimum decided we came)
+function PullSizeNow(): integer;
+begin
+  result := CfPullSize;
+  if CfFarm = 'rooms' then result := 99;             // the pull stops itself when no free mob is left in the room
+end;
+
 // Pull (page Fight): no fight until pull_size mobs are on us - run to the nearest free mob, within
 // pull_range cast pull_skill with NO target (an AoE taunt round us: Provoke), the pile comes, the
 // next one... The pack is fought when: enough mobs on us, no more free ones in sight, our HP under
 // PULL_MIN_HP %, or no new mob for PULL_NOGAIN_MS. The pack dead - gathering starts again.
 // True = this tick is the pull's (no fight this tick)
 function PullTick(): boolean;
-var Cnt, OID, D, r, MoveOID, Nxt: integer;
+var Cnt, OID, D, r, MoveOID, Nxt, N: integer;
   InRange, Ready: boolean;
 begin
   result := false;
-  if (CfFarm <> 'pack') or (CfPullSkill <= 0) then begin
+  if (not Packish()) or (CfPullSkill <= 0) then begin
     PullGather := false;
     BetweenPacks := false;
     exit;
@@ -4037,26 +5108,36 @@ begin
   if not PullGather then begin
     if Cnt > 0 then begin
       BetweenPacks := false;
-      exit;                            // fighting the pack now
+      // pull_restart: this few left of the pack - the next gather starts NOW, the leftovers chase
+      // along and die in the new pile (no dead pause between the packs; 0 = off)
+      if (CfPullRestart > 0) and (Cnt <= CfPullRestart) and (User.HP >= PULL_MIN_HP + 15)
+        and (PullPickMob(0) <> 0) then begin
+        Say('[Pull]', IntToStr(Cnt) + ' left - gathering on, they come along', 0);
+        PullGather := true;
+        PullGainAt := GetTickCount;
+        PullOID := 0;
+        PullTries := 0;
+      end else exit;                   // fighting the pack now
+    end else begin
+      // the pack is dead: the btw+ rules first (a dispel of the fight toggle, a heal...), then the next
+      // pull; the flag stays up while one is firing, so its conditions hold until it is confirmed
+      BetweenPacks := true;
+      r := PickRule(MODE_NONE, 0);
+      if (r >= 0) and ((RuType[r] <> RT_SKILL) or (SkillLeft(RuID[r]) = 0)) then begin
+        Fire(r, 0);
+        What := 'between packs: ' + RuName[r];
+        LastActAt := GetTickCount;
+        result := true;
+        exit;
+      end;
+      BetweenPacks := false;
+      PullGather := true;                // gather the next one
+      PullGainAt := GetTickCount;
+      PullOID := 0;
+      PullTries := 0;
     end;
-    // the pack is dead: the btw+ rules first (a dispel of the fight toggle, a heal...), then the next
-    // pull; the flag stays up while one is firing, so its conditions hold until it is confirmed
-    BetweenPacks := true;
-    r := PickRule(MODE_NONE, 0);
-    if (r >= 0) and ((RuType[r] <> RT_SKILL) or (SkillLeft(RuID[r]) = 0)) then begin
-      Fire(r, 0);
-      What := 'between packs: ' + RuName[r];
-      LastActAt := GetTickCount;
-      result := true;
-      exit;
-    end;
-    BetweenPacks := false;
-    PullGather := true;                // gather the next one
-    PullGainAt := GetTickCount;
-    PullOID := 0;
-    PullTries := 0;
   end;
-  if Cnt >= CfPullSize then begin
+  if Cnt >= PullSizeNow() then begin
     Say('[Pull]', IntToStr(Cnt) + ' mobs on us - fighting', 0);
     PullGather := false;
     exit;
@@ -4090,7 +5171,28 @@ begin
     LastActAt := GetTickCount;
     exit;
   end;
-  What := 'pull ' + IntToStr(Cnt) + '/' + IntToStr(CfPullSize) + ': ' + TgtName(OID);
+  // the big mass taunt (pull_mass): a few piles round us at once - one cast grabs them all
+  if CfPullMass > 0 then begin
+    if not HasSkill(CfPullMass) then begin
+      if not MassWarned then begin
+        Say('[Pull]', 'No mass taunt ' + IntToStr(CfPullMass) + ' on this character - it is off (the Farm type page)', 255);
+        MassWarned := true;
+      end;
+    end else if (SkillLeft(CfPullMass) = 0)
+      and ((PullMassAt = 0) or (GetTickCount - PullMassAt >= PULL_AGGRO_MS)) then begin
+      N := PullFreeNear(CfPullMassR);
+      if N >= CfPullMassMin then begin
+        if CfPullMove then StopMoving();
+        Engine.DUseSkill(CfPullMass, false, false);
+        PullMassAt := GetTickCount;
+        LastActAt := GetTickCount;
+        What := 'pull: mass taunt - ' + IntToStr(N) + ' free around me';
+        exit;
+      end;
+    end;
+  end;
+  if CfFarm = 'rooms' then What := 'pull the room (' + IntToStr(Cnt) + ' on us): ' + TgtName(OID)
+  else What := 'pull ' + IntToStr(Cnt) + '/' + IntToStr(CfPullSize) + ': ' + TgtName(OID);
   if OID <> PullOID then begin
     PullOID := OID;
     PullTries := 0;
@@ -4155,7 +5257,7 @@ var i, j, NX, NY, NZ, JX, JY, N: integer;
   Due, CurCand: boolean;
 begin
   result := false;
-  if (CfFarm <> 'pack') or PullGather then exit;
+  if (not Packish()) or PullGather then exit;
   if (OID = 0) or (OnUsCount() = 0) then exit;
   Due := (PackSwapAt = 0) or (GetTickCount - PackSwapAt >= cardinal(CfPullSwap));
   CurCand := false;
@@ -4277,7 +5379,7 @@ begin
     if (not KillCutDone) and AnyOnUs() then begin
       KillCutDone := true;
       // the pack fight: the pile still beats us, the next swing comes almost at once
-      if CfFarm = 'pack' then Cut := KillAt + cardinal(RandIn(100, 300))
+      if Packish() then Cut := KillAt + cardinal(RandIn(100, 300))
       else Cut := KillAt + cardinal(RandIn(250, 600));
       if Cut < KillPauseUntil then KillPauseUntil := Cut;
     end;
@@ -4287,6 +5389,7 @@ begin
       exit;
     end;
   end;
+  if RoomsTick() then exit;            // rooms: the walk to / the wait at the current room
   if PullTick() then exit;             // gathering a pack: no fight until it is big enough
   if PackTick(OID) then exit;          // the pack fight: stand in the pile / swap the swing target
   if OID = 0 then begin
@@ -4326,8 +5429,10 @@ end;
 
 begin
   Tag := FileTag(User.Name);
-  CfgPath := Script.Path + Tag + '.pve';
-  StatePath := Script.Path + Tag + '.pve.json';
+  // every config entity lives in PvePanel\cfg (the panel makes the folder and sweeps the old root
+  // files into it on its start - run the panel once before the new bots)
+  CfgPath := Script.Path + 'cfg\' + Tag + '.pve';
+  StatePath := Script.Path + 'cfg\' + Tag + '.pve.json';
   LivePath := Script.Path + 'Nav\' + Tag + '.navlive';
   SetDefaults();
   Pend := -1;

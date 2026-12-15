@@ -1,0 +1,171 @@
+uses SysUtils, Classes;
+
+// WinAgent - the bridge between the PvE panel and the windows of this Adrenaline.
+//
+// Run it in ANY ONE window. It then:
+//   - writes the list of all accounts/windows into Library\PvePanel\agent.json every second
+//     (the panel's left rail shows them under "Windows");
+//   - executes the panel's clicks from Library\PvePanel\agent.cmd: start pve.txt in the
+//     chosen window / stop the script there (the official way: BotList -> Control.GetScript,
+//     https://adrenalinebot.com/ru/api/example/load-script-on-another-account).
+// It starts NOTHING by itself - only what you click on the panel.
+// "Start pve.txt" on the agent's own window replaces this agent with pve.txt (Script.Replace).
+
+var
+  JsonPath, CmdPath, PvePath, DoneSeq: string;
+
+function JStr(S: string): string;
+var i: integer;
+  C: string;
+begin
+  result := '"';
+  for i := 1 to Length(S) do begin
+    C := Copy(S, i, 1);
+    if (C = '"') or (C = '\') then result := result + '\' + C
+    else if C < ' ' then result := result + ' '
+    else result := result + C;
+  end;
+  result := result + '"';
+end;
+
+function BaseName(S: string): string;
+var i: integer;
+begin
+  result := S;
+  for i := Length(S) downto 1 do
+    if (Copy(S, i, 1) = '\') or (Copy(S, i, 1) = '/') then begin
+      result := Copy(S, i + 1, Length(S));
+      exit;
+    end;
+end;
+
+// the n-th field of "a|b|c"
+function Fld(S: string; N: integer): string;
+var i, k, start: integer;
+begin
+  result := '';
+  k := 0;
+  start := 1;
+  for i := 1 to Length(S) + 1 do
+    if (i > Length(S)) or (Copy(S, i, 1) = '|') then begin
+      if k = N then begin
+        result := Copy(S, start, i - start);
+        exit;
+      end;
+      Inc(k);
+      start := i + 1;
+    end;
+end;
+
+function ReadFirstLine(Path: string): string;
+var L: TStringList;
+  FS: TFileStream;
+begin
+  result := '';
+  if not FileExists(Path) then exit;
+  L := TStringList.Create;
+  try
+    FS := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
+    try
+      L.LoadFromStream(FS);
+    finally
+      FS.Free;
+    end;
+    if L.Count > 0 then result := Trim(L[0]);
+  except
+  end;
+  L.Free;
+end;
+
+// the list of accounts/windows for the panel
+procedure WriteWindows();
+var L: TStringList;
+  FS: TFileStream;
+  B: TBot;
+  E: TPaxEngine;
+  i: integer;
+  S: string;
+begin
+  L := TStringList.Create;
+  S := '{"agent": ' + IntToStr(Engine.GameWindow) + ', "windows": [';
+  for i := 0 to BotList.Count - 1 do begin
+    B := TBot(BotList(i));
+    if B = nil then continue;
+    E := TPaxEngine(B.Control.GetScript);
+    if i > 0 then S := S + ', ';
+    S := S + '{"hwnd": ' + IntToStr(B.Control.GameWindow) +
+      ', "nick": ' + JStr(B.UserName) +
+      ', "status": ' + IntToStr(Ord(B.Control.Status)) +
+      ', "script": ' + IntToStr(Ord(E.Status)) +
+      ', "path": ' + JStr(BaseName(E.PaxFile)) + '}';
+  end;
+  S := S + ']}';
+  L.Add(S);
+  try
+    FS := TFileStream.Create(JsonPath, fmCreate or fmShareDenyNone);
+    try
+      L.SaveToStream(FS);
+    finally
+      FS.Free;
+    end;
+  except
+  end;
+  L.Free;
+end;
+
+// one command of the panel: "seq|start|hwnd" / "seq|stop|hwnd"; a new seq only
+procedure RunCmd();
+var S, Seq, Act: string;
+  B: TBot;
+  E: TPaxEngine;
+  HW, i, W, Waited: integer;
+begin
+  S := ReadFirstLine(CmdPath);
+  if S = '' then exit;
+  Seq := Fld(S, 0);
+  if (Seq = '') or (Seq = DoneSeq) then exit;
+  DoneSeq := Seq;
+  Act := Fld(S, 1);
+  HW := StrToIntDef(Fld(S, 2), 0);
+  if HW = 0 then exit;
+  for i := 0 to BotList.Count - 1 do begin
+    B := TBot(BotList(i));
+    if B = nil then continue;
+    W := B.Control.GameWindow;
+    if W <> HW then continue;
+    if Act = 'start' then begin
+      Engine.Msg('WinAgent', 'starting pve.txt on ' + B.UserName, 0);
+      if W = Engine.GameWindow then begin
+        Script.Replace(PvePath);               // our own window: the agent makes way for pve.txt
+        exit;
+      end;
+      E := TPaxEngine(B.Control.GetScript);
+      E.Stop;
+      Waited := 0;
+      while (E.Status <> ssStopped) and (Waited < 3000) do begin
+        Delay(10);
+        Waited := Waited + 10;
+      end;
+      if E.Status = ssStopped then begin
+        E.LoadScript(B, PvePath);
+        E.Run(false);
+      end else Engine.Msg('WinAgent', 'the old script of ' + B.UserName + ' did not stop', 255);
+    end else if Act = 'stop' then begin
+      Engine.Msg('WinAgent', 'stopping the script of ' + B.UserName, 0);
+      TPaxEngine(B.Control.GetScript).Stop;
+    end;
+    exit;
+  end;
+end;
+
+begin
+  JsonPath := Script.Path + 'agent.json';
+  CmdPath := Script.Path + 'agent.cmd';
+  PvePath := Script.Path + 'pve.txt';
+  DoneSeq := Fld(ReadFirstLine(CmdPath), 0);   // a command lying there from before: not executed
+  Engine.Msg('WinAgent', 'watching ' + IntToStr(BotList.Count) + ' windows for the PvE panel', 0);
+  while Delay(700) do begin
+    WriteWindows();
+    RunCmd();
+  end;
+end.

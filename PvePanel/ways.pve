@@ -1,0 +1,17 @@
+# named ways: a map picks one with "K way <name>" (how to get to the location)
+way=PVE IoP East
+teleport=_bbs_teleport?id=157&fromtown=6
+gk=30848 147684 25918 -2008
+hop=37011|149405 173061 -952|enter_world_layer_global?id=503
+hop=28158|149462 173624 -920|menu_select?ask=7000&reply=2
+resume=0
+way=Parnas Kindred
+teleport=_bbs_teleport?id=157&fromtown=6
+gk=30848 147684 25918 -2008
+hop=28158|149489 173545 -920|menu_select?ask=7000&reply=2
+resume=1
+way=IoP East
+teleport=_bbs_teleport?id=157&fromtown=6
+gk=30848 147684 25918 -2008
+hop=28158|149489 173545 -920|menu_select?ask=7000&reply=2
+resume=1

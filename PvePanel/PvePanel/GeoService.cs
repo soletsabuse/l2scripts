@@ -1,0 +1,647 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace PvePanel
+{
+    /// <summary>Movement by geodata, with no drawn map. pve.txt writes geo_&lt;tag&gt;.req
+    /// ("seq|tag|x|y|z|half"); this service cuts the walkable window round that point out of
+    /// Library\PvePanel\data\geodata and writes it as Nav\geo_&lt;tag&gt;.navgrid (cell 16, V = seq) -
+    /// the bot loads it like any map and asks for a new window when the character nears the edge.
+    ///
+    /// The geodata files are *_conv.dat (L2OFF layout, verified byte-exact against the drawn maps):
+    /// an 18-byte header, then 65536 blocks x-major ((bx &lt;&lt; 8) | by), each 8x8 cells of 16 units.
+    /// Block: ushort type; 0 = flat (+ 2 height shorts, the second is used), 0x40 = complex
+    /// (+ 64 cell shorts, x-major), anything else = multilayer (per cell: ushort count + count
+    /// shorts). Cell short: height = signed(v &amp; 0xFFF0) &gt;&gt; 1, NSWE = v &amp; 15 (0 = standable but
+    /// walled in - not walkable for us).</summary>
+    static class GeoService
+    {
+        const int Cell = 16, WorldX0 = -294912, WorldY0 = -262144, ZRange = 400;
+        static readonly Regex TagRe = new Regex(@"^[A-Za-z0-9_-]{1,40}$");
+        static readonly Regex MapRe = new Regex(@"^[A-Za-z0-9 _.-]{1,60}\.navgrid$", RegexOptions.IgnoreCase);
+        static readonly Dictionary<string, string> Done = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<int, byte[]?> Data = new Dictionary<int, byte[]?>();     // region -> raw (null = no file)
+        static readonly Dictionary<int, int[]> Offs = new Dictionary<int, int[]>();         // region -> block offsets
+        static readonly LinkedList<int> Lru = new LinkedList<int>();
+        static CancellationTokenSource? _cts;
+        static readonly object Gate = new object();      // the region cache: the loop and the HTTP preview share it
+
+        public static string GeoDir => Path.Combine(Paths.DataDir, "geodata");
+
+        public static void Start()
+        {
+            if (_cts != null) return;
+            _cts = new CancellationTokenSource();
+            var ct = _cts.Token;
+            _ = Task.Run(() => Loop(ct));
+        }
+
+        public static void Stop()
+        {
+            try { _cts?.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        static async Task Loop(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try { Scan(); }
+                catch (Exception e) { Log("scan: " + e); }
+                try { await Task.Delay(250, ct); } catch (OperationCanceledException) { }
+            }
+        }
+
+        static void Scan()
+        {
+            string[] reqs;
+            try { reqs = Directory.GetFiles(Paths.CfgDir, "geo_*.req"); }
+            catch (IOException) { return; }
+            foreach (var f in reqs)
+            {
+                string line = "";
+                try
+                {
+                    using var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var rd = new StreamReader(fs);
+                    line = (rd.ReadLine() ?? "").Trim();
+                }
+                catch (IOException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+                // seq|tag|x|y|z|half[|boundary map][|slope]
+                var p = line.Split('|');
+                if (p.Length < 6 || !TagRe.IsMatch(p[1])) continue;
+                var seq = p[0];
+                var tag = p[1];
+                if (!int.TryParse(p[2], out var x) || !int.TryParse(p[3], out var y) ||
+                    !int.TryParse(p[4], out var z) || !int.TryParse(p[5], out var half)) continue;
+                if (Done.TryGetValue(tag, out var old) && old == seq) continue;
+                Done[tag] = seq;
+                var bname = p.Length > 6 && MapRe.IsMatch(p[6]) ? p[6] : "";
+                if (bname.StartsWith("geo_", StringComparison.OrdinalIgnoreCase)) bname = "";   // never clip by an own window
+                int slope = 64;                                           // the game's own step limit
+                if (p.Length > 7 && int.TryParse(p[7], out var s7)) slope = Math.Min(64, Math.Max(16, s7));
+                var t0 = Environment.TickCount;
+                lock (Gate) Build(tag, seq, x, y, z, half, bname, slope);
+                Log("window for " + tag + " seq " + seq + (bname != "" ? " inside " + bname : "") + " slope " + slope + " in " + (Environment.TickCount - t0) + " ms");
+            }
+        }
+
+        /// <summary>The window as a navgrid, walked the way the game walks it: a BFS over the geodata
+        /// layers from where the character stands - a neighbour cell is entered when it has a layer
+        /// within StepUp of the current surface (so ramps into pits go, cliffs do not). '.' = reachable;
+        /// ',' = not reachable but the surface is at or below us (a pit, a ledge: seen and shot across,
+        /// never run over - pve_nav's sight cells); '#' = a wall above us or nothing there.</summary>
+        /// <summary>A drawn map used as the farm boundary (geo=1 with a map picked): its walk cells
+        /// say WHERE to farm, the geodata says where one CAN step. Its K/Q/F/S/W/N/X lines (teleport,
+        /// rooms, farm spots, safe point, rails, nodes) are carried into the window as they are.</summary>
+        sealed class Boundary
+        {
+            public int X0, Y0, Cell, W, H;
+            public byte[] Walk = Array.Empty<byte>();
+            public List<string> Extras = new List<string>();
+            public bool Inside(int wx, int wy)
+            {
+                if (wx < X0 || wy < Y0) return false;
+                int cx = (wx - X0) / Cell, cy = (wy - Y0) / Cell;
+                return cx < W && cy < H && Walk[cy * W + cx] != 0;
+            }
+        }
+
+        static Boundary? LoadBoundary(string name)
+        {
+            var p = Path.Combine(Paths.NavDir, name);
+            if (!File.Exists(p)) return null;
+            var b = new Boundary();
+            var rows = new List<string>();
+            try
+            {
+                foreach (var raw in File.ReadLines(p))
+                {
+                    if (raw.StartsWith("G "))
+                    {
+                        var f = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        if (f.Length < 6) return null;
+                        b.X0 = int.Parse(f[1]); b.Y0 = int.Parse(f[2]); b.Cell = int.Parse(f[3]);
+                        b.W = int.Parse(f[4]); b.H = int.Parse(f[5]);
+                    }
+                    else if (raw.StartsWith("R ")) rows.Add(raw.Substring(2));
+                    else if (raw.Length > 2 && "KQFSWNX".IndexOf(raw[0]) >= 0 && raw[1] == ' ') b.Extras.Add(raw.TrimEnd());
+                }
+            }
+            catch (Exception e) when (e is IOException || e is FormatException) { return null; }
+            if (b.Cell <= 0 || b.W <= 0 || rows.Count != b.H) return null;
+            b.Walk = new byte[b.W * b.H];
+            for (int cy = 0; cy < b.H; cy++)
+            {
+                var r = rows[cy];
+                for (int cx = 0; cx < b.W && cx < r.Length; cx++)
+                    if (r[cx] == '.') b.Walk[cy * b.W + cx] = 1;
+            }
+            return b;
+        }
+
+        static void Build(string tag, string seq, int x, int y, int z, int half, string bname, int slope)
+        {
+            int StepUp = slope;                    // per 16-unit cell; 64 = the game's limit, less = flat ground preferred
+            const int EdgeCells = 38;              // ~600 units past the boundary stay visible (shot / taunted into)
+            if (half < 1000) half = 1000;
+            if (half > 8000) half = 8000;
+            int x0 = WorldX0 + (x - half - WorldX0) / Cell * Cell;
+            int y0 = WorldY0 + (y - half - WorldY0) / Cell * Cell;
+            int w = half * 2 / Cell, h = half * 2 / Cell;
+            var sb = new StringBuilder(w * h + h * 4 + 200);
+            sb.Append("# geo window for ").Append(tag).Append(": cut out of data\\geodata by the panel, cell 16\r\n");
+            sb.Append("G ").Append(x0).Append(' ').Append(y0).Append(' ').Append(Cell).Append(' ')
+              .Append(w).Append(' ').Append(h).Append(' ').Append(z).Append("\r\n");
+            sb.Append("V ").Append(seq).Append("\r\n");
+            var hgt = new int[w * h];
+            var nsw = new byte[w * h];
+            var seen = new bool[w * h];
+            var queue = new int[w * h];
+            var par = new int[w * h];          // BFS parents: the corridor to the zone walks back on them
+            for (int i0 = 0; i0 < par.Length; i0++) par[i0] = -1;
+            int qh = 0, qt = 0;
+            // the start: the layer under the character (a few cells around him if his own is bare)
+            int scx = Math.Min(w - 1, Math.Max(0, (x - x0) / Cell));
+            int scy = Math.Min(h - 1, Math.Max(0, (y - y0) / Cell));
+            for (int r = 0; r < 4 && qt == 0; r++)
+                for (int dy = -r; dy <= r && qt == 0; dy++)
+                    for (int dx = -r; dx <= r && qt == 0; dx++)
+                    {
+                        int cx = scx + dx, cy = scy + dy;
+                        if (cx < 0 || cy < 0 || cx >= w || cy >= h) continue;
+                        if (Best(x0 + cx * Cell + Cell / 2, y0 + cy * Cell + Cell / 2, z, 250, out var sh, out var sn) && sn != 0)
+                        {
+                            int i = cy * w + cx;
+                            seen[i] = true;
+                            hgt[i] = sh;
+                            nsw[i] = (byte)sn;
+                            queue[qt++] = i;
+                        }
+                    }
+            if (qt == 0) Log("no ground under " + tag + " at " + x + " " + y + " " + z);
+            // NSWE (PTS): bit 1 = EAST (+X), 2 = WEST (-X), 4 = SOUTH (+Y), 8 = NORTH (-Y) -
+            // the SOURCE cell's flag must allow the direction (thin walls live in these flags)
+            while (qh < qt)
+            {
+                int i = queue[qh++];
+                int cy = i / w, cx = i - cy * w, ch = hgt[i], cn = nsw[i];
+                for (int d = 0; d < 4; d++)
+                {
+                    if ((cn & (d == 0 ? 1 : d == 1 ? 2 : d == 2 ? 4 : 8)) == 0) continue;
+                    int nx = cx + (d == 0 ? 1 : d == 1 ? -1 : 0), ny = cy + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                    int j = ny * w + nx;
+                    if (seen[j]) continue;
+                    if (Best(x0 + nx * Cell + Cell / 2, y0 + ny * Cell + Cell / 2, ch, StepUp, out var nh, out var nn) && nn != 0)
+                    {
+                        seen[j] = true;
+                        hgt[j] = nh;
+                        nsw[j] = (byte)nn;
+                        par[j] = i;
+                        queue[qt++] = j;
+                    }
+                }
+            }
+            // thin walls: an NSWE edge or a floor jump between two SEEN cells - the grid alone cannot
+            // say "both walk, no crossing", and the nav graph would link straight through the wall
+            // (fort walls live in those edges). Both cells of the edge turn ',' - seen, never run
+            var thin = new bool[w * h];
+            for (int k = 0; k < qt; k++)
+            {
+                int i = queue[k];
+                int cy = i / w, cx = i - cy * w;
+                for (int d = 0; d < 4; d++)
+                {
+                    int nx = cx + (d == 0 ? 1 : d == 1 ? -1 : 0), ny = cy + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                    int j = ny * w + nx;
+                    if (!seen[j]) continue;
+                    bool blocked = (nsw[i] & (d == 0 ? 1 : d == 1 ? 2 : d == 2 ? 4 : 8)) == 0
+                        || Math.Abs(hgt[j] - hgt[i]) > StepUp;
+                    if (!blocked) continue;
+                    // BOTH sides turn ',': a one-sided ribbon zigzags between the rows and a line
+                    // sampled every half cell threads the diagonal joints - straight through the wall
+                    thin[i] = true;
+                    thin[j] = true;
+                }
+            }
+            // the boundary map (geo with a map picked): inside its walk area the geodata rules; a strip
+            // of EdgeCells past it stays visible (',' - shot and taunted into, never run); farther - '#'
+            var B = bname != "" ? LoadBoundary(bname) : null;
+            bool[]? inside = null, near = null;
+            if (B != null)
+            {
+                inside = new bool[w * h];
+                for (int cy = 0; cy < h; cy++)
+                {
+                    int wy = y0 + cy * Cell + Cell / 2, bi = cy * w;
+                    for (int cx = 0; cx < w; cx++)
+                        inside[bi + cx] = B.Inside(x0 + cx * Cell + Cell / 2, wy);
+                }
+                var horiz = new bool[w * h];
+                for (int cy = 0; cy < h; cy++)
+                {
+                    int cnt = 0, bi = cy * w;
+                    for (int k = 0; k < EdgeCells && k < w; k++) if (inside[bi + k]) cnt++;
+                    for (int cx = 0; cx < w; cx++)
+                    {
+                        int add = cx + EdgeCells;
+                        if (add < w && inside[bi + add]) cnt++;
+                        horiz[bi + cx] = cnt > 0;
+                        int rem = cx - EdgeCells;
+                        if (rem >= 0 && inside[bi + rem]) cnt--;
+                    }
+                }
+                near = new bool[w * h];
+                for (int cx = 0; cx < w; cx++)
+                {
+                    int cnt = 0;
+                    for (int k = 0; k < EdgeCells && k < h; k++) if (horiz[k * w + cx]) cnt++;
+                    for (int cy = 0; cy < h; cy++)
+                    {
+                        int add = cy + EdgeCells;
+                        if (add < h && horiz[add * w + cx]) cnt++;
+                        near[cy * w + cx] = cnt > 0;
+                        int rem = cy - EdgeCells;
+                        if (rem >= 0 && horiz[rem * w + cx]) cnt--;
+                    }
+                }
+            }
+            // the character outside the zone: the corridor along the BFS parents from him to the nearest
+            // reached zone cell stays walkable - the roam anchor below pulls him along it into the zone
+            bool[]? corr = null;
+            bool far = false;
+            int farX = 0, farY = 0;
+            int ccx = Math.Min(w - 1, Math.Max(0, (x - x0) / Cell)), ccy = Math.Min(h - 1, Math.Max(0, (y - y0) / Cell));
+            if (inside != null && !inside[ccy * w + ccx])
+            {
+                int target = -1;
+                for (int k = 0; k < qt; k++)
+                    if (inside[queue[k]] ) { target = queue[k]; break; }   // BFS order: the nearest zone cell
+                if (target < 0)
+                {
+                    Log(tag + " cannot reach " + bname + " inside this window - a free window + K geo_far (the way back takes him there)");
+                    inside = null;
+                    near = null;
+                    // the zone is beyond this window: mark the window (K geo_far) and point at the zone
+                    // (an F spot at its centroid cell) - the bot's "far from the map" then fires and the
+                    // way back (teleport / hops) runs; without this he roams the free window forever
+                    far = true;
+                    long sx2 = 0, sy2 = 0;
+                    int cnt2 = 0;
+                    for (int cy2 = 0; cy2 < B!.H; cy2++)
+                        for (int cx2 = 0; cx2 < B.W; cx2++)
+                            if (B.Walk[cy2 * B.W + cx2] != 0) { sx2 += cx2; sy2 += cy2; cnt2++; }
+                    if (cnt2 > 0)
+                    {
+                        long acx2 = sx2 / cnt2, acy2 = sy2 / cnt2, bd2 = long.MaxValue;
+                        int bi2 = -1;
+                        for (int cy2 = 0; cy2 < B.H; cy2++)
+                            for (int cx2 = 0; cx2 < B.W; cx2++)
+                                if (B.Walk[cy2 * B.W + cx2] != 0)
+                                {
+                                    long dx2 = cx2 - acx2, dy2 = cy2 - acy2, dd2 = dx2 * dx2 + dy2 * dy2;
+                                    if (dd2 < bd2) { bd2 = dd2; bi2 = cy2 * B.W + cx2; }
+                                }
+                        if (bi2 >= 0)
+                        {
+                            farX = B.X0 + bi2 % B.W * B.Cell + B.Cell / 2;
+                            farY = B.Y0 + bi2 / B.W * B.Cell + B.Cell / 2;
+                        }
+                        else far = false;
+                    }
+                    else far = false;
+                }
+                else
+                {
+                    corr = new bool[w * h];
+                    for (int c2 = target; c2 >= 0; c2 = par[c2])
+                    {
+                        int cy2 = c2 / w, cx2 = c2 - cy2 * w;
+                        for (int dy = -2; dy <= 2; dy++)
+                            for (int dx = -2; dx <= 2; dx++)
+                            {
+                                int nx2 = cx2 + dx, ny2 = cy2 + dy;
+                                if (nx2 >= 0 && ny2 >= 0 && nx2 < w && ny2 < h) corr[ny2 * w + nx2] = true;
+                            }
+                    }
+                }
+            }
+            var row = new char[w + 2];
+            row[0] = 'R';
+            row[1] = ' ';
+            for (int cy = 0; cy < h; cy++)
+            {
+                int wy = y0 + cy * Cell + Cell / 2;
+                for (int cx = 0; cx < w; cx++)
+                {
+                    int i = cy * w + cx;
+                    char g;
+                    if (seen[i]) g = thin[i] ? ',' : '.';
+                    // unreachable: a surface up to a chest above us or below is open air (seen into), higher is a wall
+                    else g = Best(x0 + cx * Cell + Cell / 2, wy, z - 475, 725, out var hh, out _) && hh <= z + 250 ? ',' : '#';
+                    if (inside != null && g != '#' && !inside[i])
+                    {
+                        if (corr != null && corr[i] && g == '.') { }       // the corridor into the zone stays walkable
+                        else g = near![i] || (corr != null && corr[i]) ? ',' : '#';
+                    }
+                    row[cx + 2] = g;
+                }
+                sb.Append(row).Append("\r\n");
+            }
+            if (B != null)
+                foreach (var ln in B.Extras) sb.Append(ln).Append("\r\n");   // teleport, rooms, spots, safe, rails, nodes
+            if (far)
+            {
+                sb.Append("K geo_far 1\r\n");
+                // the boundary's own F spot rode along in the extras; none there - the zone centroid stands in
+                if (B != null && !B.Extras.Exists(e => e.StartsWith("F ")))
+                    sb.Append("F ").Append(farX).Append(' ').Append(farY).Append(" 0\r\n");
+            }
+            // the roam anchor: a farm spot inside the zone when the boundary map has none of its own -
+            // "no target" then walks him to it (and along the corridor from outside into the zone)
+            if (B != null && inside != null && !B.Extras.Exists(e => e.StartsWith("F ")))
+            {
+                long sx = 0, sy = 0;
+                int cnt = 0;
+                for (int i2 = 0; i2 < w * h; i2++)
+                    if (inside[i2] && seen[i2] && !thin[i2]) { sx += i2 % w; sy += i2 / w; cnt++; }
+                if (cnt > 0)
+                {
+                    int acx = (int)(sx / cnt), acy = (int)(sy / cnt), bestI = -1;
+                    long bd = long.MaxValue;
+                    for (int i2 = 0; i2 < w * h; i2++)
+                        if (inside[i2] && seen[i2] && !thin[i2])
+                        {
+                            long dx2 = i2 % w - acx, dy2 = i2 / w - acy, dd = dx2 * dx2 + dy2 * dy2;
+                            if (dd < bd) { bd = dd; bestI = i2; }
+                        }
+                    if (bestI >= 0)
+                        sb.Append("F ").Append(x0 + bestI % w * Cell + Cell / 2).Append(' ')
+                          .Append(y0 + bestI / w * Cell + Cell / 2).Append(" 0\r\n");
+                }
+            }
+            try { PveServer.WriteSwap(Path.Combine(Paths.NavDir, "geo_" + tag + ".navgrid"), Encoding.ASCII.GetBytes(sb.ToString())); }
+            catch (Exception e) { Log("write: " + e.Message); }
+        }
+
+        /// <summary>The layer of the cell nearest to refZ within maxD, with its NSWE. False = none there.</summary>
+        static bool Best(int wx, int wy, int refZ, int maxD, out int height, out int nswe)
+        {
+            height = 0;
+            nswe = 0;
+            int gx = (wx - WorldX0) / Cell, gy = (wy - WorldY0) / Cell;
+            int key = (gx >> 11) * 100 + (gy >> 11);
+            if (!Data.TryGetValue(key, out var d))
+            {
+                LoadRegion(key, gx >> 11, gy >> 11);
+                d = Data[key];
+            }
+            if (d == null) return false;
+            var off = Offs[key];
+            int lx = gx & 2047, ly = gy & 2047;
+            int bidx = ((lx >> 3) << 8) | (ly >> 3);
+            int cidx = ((lx & 7) << 3) | (ly & 7);
+            int pos = off[bidx];
+            int type = BitConverter.ToUInt16(d, pos);
+            pos += 2;
+            int bestD = int.MaxValue, bestN = -1, bestH = 0;
+            if (type == 0)
+            {
+                // flat: two heights (high, low), the walkable surface is the higher one; open ground
+                int hh = Math.Max((int)BitConverter.ToInt16(d, pos), BitConverter.ToInt16(d, pos + 2));
+                if (Math.Abs(hh - refZ) > maxD) return false;
+                height = hh;
+                nswe = 15;
+                return true;
+            }
+            if (type == 0x0040)
+            {
+                Layer(BitConverter.ToUInt16(d, pos + cidx * 2), refZ, maxD, ref bestD, ref bestN, ref bestH);
+            }
+            else
+                for (int c = 0; c < 64; c++)
+                {
+                    int n = BitConverter.ToUInt16(d, pos);
+                    pos += 2;
+                    if (c == cidx)
+                    {
+                        for (int k = 0; k < n; k++)
+                            Layer(BitConverter.ToUInt16(d, pos + k * 2), refZ, maxD, ref bestD, ref bestN, ref bestH);
+                        break;
+                    }
+                    pos += n * 2;
+                }
+            if (bestN < 0) return false;
+            height = bestH;
+            nswe = bestN;
+            return true;
+        }
+
+        static void Layer(int v, int refZ, int maxD, ref int bestD, ref int bestN, ref int bestH)
+        {
+            int hh = v & 0xFFF0;
+            if (hh >= 0x8000) hh -= 0x10000;
+            hh >>= 1;
+            int dd = Math.Abs(hh - refZ);
+            if (dd <= maxD && dd < bestD)
+            {
+                bestD = dd;
+                bestN = v & 15;
+                bestH = hh;
+            }
+        }
+
+        static void LoadRegion(int key, int rx, int ry)
+        {
+            byte[]? d = null;
+            var p = Path.Combine(GeoDir, (rx + 11) + "_" + (ry + 10) + "_conv.dat");
+            try { if (File.Exists(p)) d = File.ReadAllBytes(p); }
+            catch (IOException) { }
+            int[] off = Array.Empty<int>();
+            if (d != null)
+            {
+                off = new int[65536];
+                int pos = 18;
+                try
+                {
+                    for (int b = 0; b < 65536; b++)
+                    {
+                        off[b] = pos;
+                        int type = BitConverter.ToUInt16(d, pos);
+                        pos += 2;
+                        if (type == 0) pos += 4;
+                        else if (type == 0x0040) pos += 128;
+                        else
+                            for (int c = 0; c < 64; c++)
+                            {
+                                pos += 2 + BitConverter.ToUInt16(d, pos) * 2;
+                            }
+                    }
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    Log("bad region file " + p);
+                    d = null;
+                    off = Array.Empty<int>();
+                }
+            }
+            Data[key] = d;
+            Offs[key] = off;
+            Lru.AddLast(key);
+            while (Lru.Count > 8)
+            {
+                var k = Lru.First!.Value;
+                Lru.RemoveFirst();
+                if (k != key) { Data.Remove(k); Offs.Remove(k); }
+            }
+        }
+
+        /// <summary>The editor's geo preview: the same reachability window (no boundary, no anchor),
+        /// returned as navgrid text - the page lights it up inside the drawn farm area.</summary>
+        /// <summary>All layer heights of a cell (for the auto floor pick of the preview).</summary>
+        static void AllHeights(int wx, int wy, List<int> outH)
+        {
+            // the full column: Best() with a huge tolerance walks the same data but returns one layer,
+            // so the block is decoded here once more, collecting every layer
+            int gx = (wx - WorldX0) / Cell, gy = (wy - WorldY0) / Cell;
+            int key = (gx >> 11) * 100 + (gy >> 11);
+            if (!Data.TryGetValue(key, out var d)) { LoadRegion(key, gx >> 11, gy >> 11); d = Data[key]; }
+            if (d == null) return;
+            var off = Offs[key];
+            int lx = gx & 2047, ly = gy & 2047;
+            int pos = off[((lx >> 3) << 8) | (ly >> 3)];
+            int cidx = ((lx & 7) << 3) | (ly & 7);
+            int type = BitConverter.ToUInt16(d, pos);
+            pos += 2;
+            void Add(int v)
+            {
+                int hh = v & 0xFFF0;
+                if (hh >= 0x8000) hh -= 0x10000;
+                outH.Add(hh >> 1);
+            }
+            if (type == 0) { outH.Add(Math.Max((int)BitConverter.ToInt16(d, pos), BitConverter.ToInt16(d, pos + 2))); return; }
+            if (type == 0x0040) { Add(BitConverter.ToUInt16(d, pos + cidx * 2)); return; }
+            for (int c = 0; c < 64; c++)
+            {
+                int n = BitConverter.ToUInt16(d, pos);
+                pos += 2;
+                if (c == cidx)
+                {
+                    for (int k = 0; k < n; k++) Add(BitConverter.ToUInt16(d, pos + k * 2));
+                    return;
+                }
+                pos += n * 2;
+            }
+        }
+
+        /// <summary>No z given (the character is far away): the floor most of the centre cells share.</summary>
+        static int ResolveZ(int x, int y)
+        {
+            var hs = new List<int>();
+            for (int dy = -2; dy <= 2; dy++)
+                for (int dx = -2; dx <= 2; dx++)
+                    AllHeights(x + dx * Cell, y + dy * Cell, hs);
+            if (hs.Count == 0) return 0;
+            int best = hs[0], bestN = -1;
+            foreach (var h in hs)
+            {
+                int n = 0;
+                foreach (var h2 in hs) if (Math.Abs(h - h2) <= 64) n++;
+                if (n > bestN) { bestN = n; best = h; }
+            }
+            return best;
+        }
+
+        public static string Preview(int x, int y, int z, int half, int slope)
+        {
+            lock (Gate)
+            {
+                if (z == int.MinValue) z = ResolveZ(x, y);
+                if (half < 1000) half = 1000;
+                if (half > 8000) half = 8000;
+                if (slope < 16) slope = 16;
+                if (slope > 64) slope = 64;
+                int x0 = WorldX0 + (x - half - WorldX0) / Cell * Cell;
+                int y0 = WorldY0 + (y - half - WorldY0) / Cell * Cell;
+                int w = half * 2 / Cell, h = half * 2 / Cell;
+                var hgt = new int[w * h];
+                var seen = new bool[w * h];
+                var queue = new int[w * h];
+                var nsw = new byte[w * h];
+                int qh = 0, qt = 0;
+                int scx = Math.Min(w - 1, Math.Max(0, (x - x0) / Cell));
+                int scy = Math.Min(h - 1, Math.Max(0, (y - y0) / Cell));
+                for (int r = 0; r < 4 && qt == 0; r++)
+                    for (int dy = -r; dy <= r && qt == 0; dy++)
+                        for (int dx = -r; dx <= r && qt == 0; dx++)
+                        {
+                            int cx = scx + dx, cy = scy + dy;
+                            if (cx < 0 || cy < 0 || cx >= w || cy >= h) continue;
+                            if (Best(x0 + cx * Cell + Cell / 2, y0 + cy * Cell + Cell / 2, z, 250, out var sh, out var sn) && sn != 0)
+                            {
+                                int i = cy * w + cx;
+                                seen[i] = true;
+                                hgt[i] = sh;
+                                nsw[i] = (byte)sn;
+                                queue[qt++] = i;
+                            }
+                        }
+                while (qh < qt)
+                {
+                    int i = queue[qh++];
+                    int cy = i / w, cx = i - cy * w, ch = hgt[i], cn = nsw[i];
+                    for (int d = 0; d < 4; d++)
+                    {
+                        if ((cn & (d == 0 ? 1 : d == 1 ? 2 : d == 2 ? 4 : 8)) == 0) continue;
+                        int nx = cx + (d == 0 ? 1 : d == 1 ? -1 : 0), ny = cy + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                        int j = ny * w + nx;
+                        if (seen[j]) continue;
+                        if (Best(x0 + nx * Cell + Cell / 2, y0 + ny * Cell + Cell / 2, ch, slope, out var nh, out var nn) && nn != 0)
+                        {
+                            seen[j] = true;
+                            hgt[j] = nh;
+                            nsw[j] = (byte)nn;
+                            queue[qt++] = j;
+                        }
+                    }
+                }
+                var sb = new StringBuilder(w * h + h * 4 + 100);
+                sb.Append("G ").Append(x0).Append(' ').Append(y0).Append(' ').Append(Cell).Append(' ')
+                  .Append(w).Append(' ').Append(h).Append(' ').Append(z).Append("\r\nV preview\r\n");
+                var row = new char[w + 2];
+                row[0] = 'R';
+                row[1] = ' ';
+                for (int cy = 0; cy < h; cy++)
+                {
+                    int wy = y0 + cy * Cell + Cell / 2;
+                    for (int cx = 0; cx < w; cx++)
+                    {
+                        int i = cy * w + cx;
+                        if (seen[i]) { row[cx + 2] = '.'; continue; }
+                        row[cx + 2] = Best(x0 + cx * Cell + Cell / 2, wy, z - 475, 725, out var hh, out _) && hh <= z + 250 ? ',' : '#';
+                    }
+                    sb.Append(row).Append("\r\n");
+                }
+                return sb.ToString();
+            }
+        }
+
+        static void Log(string s)
+        {
+            try
+            {
+                File.AppendAllText(Path.Combine(Paths.LogsDir, "pve_panel.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + "[Geo] " + s + Environment.NewLine);
+            }
+            catch (IOException) { }
+        }
+    }
+}

@@ -5,12 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PvE Panel</title>
 <style>
-  :root { --bg: #0a0d12; --panel: #11151c; --panel2: #171c25; --panel3: #1e2431; --line: #222936; --line2: #2e3746;
-    --text: #e6ebf2; --muted: #8893a4; --dim: #5d6878; --accent: #5aa9ff; --accent2: #3d8bea; --ok: #4dd4ac; --warn: #ffbf5a;
+  :root { --bg: #0a0d13; --panel: #10151e; --panel2: #161c28; --panel3: #1d2432; --line: #1e2634; --line2: #2b3547;
+    --text: #e8edf5; --muted: #8c97a9; --dim: #5e6a7c; --accent: #5aa9ff; --accent2: #3d8bea; --ok: #41d6a5; --warn: #ffbf5a;
     --bad: #ff6b7a; --pur: #b18cff; --shadow: 0 12px 40px rgba(0, 0, 0, .5); }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
     font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #242d3d; border-radius: 5px; border: 2px solid var(--bg); }
+  ::-webkit-scrollbar-thumb:hover { background: #313c50; }
+  ::-webkit-scrollbar-corner { background: transparent; }
   [hidden] { display: none !important; }
   svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--panel2); color: var(--text);
@@ -43,17 +47,42 @@
   label.ck { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
 
   /* ===== the frame: header, sidebar, page ===== */
-  #app { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 196px 1fr; height: 100%; }
+  #app { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 236px 1fr; height: 100%; }
   #top { grid-column: 1 / 3; display: flex; align-items: center; gap: 12px; padding: 8px 14px; min-height: 58px;
-    background: linear-gradient(180deg, #141922, #0f131a); border-bottom: 1px solid var(--line); }
+    background: linear-gradient(180deg, #131926, #0e1219); border-bottom: 1px solid var(--line); }
   .brand { display: flex; align-items: center; gap: 9px; }
   .brand .logo { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; color: #06121f;
-    background: linear-gradient(135deg, #5aa9ff, #4dd4ac); box-shadow: 0 2px 10px rgba(90, 169, 255, .3); }
+    background: linear-gradient(135deg, #5aa9ff, #41d6a5); box-shadow: 0 2px 12px rgba(90, 169, 255, .35); }
   .brand .logo svg { stroke-width: 2.3; }
   .brand b { font-size: 15px; font-weight: 650; }
-  .charpick { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line2); }
-  .charpick select { border: 0; background: transparent; font-weight: 600; max-width: 200px; }
-  .charpick select:focus { box-shadow: none; }
+  .whoami { display: flex; align-items: center; gap: 9px; padding: 4px 12px 4px 5px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line2); min-width: 0; }
+  .whoami .ava { width: 32px; height: 32px; flex: none; border-radius: 9px; display: grid; place-items: center; font-weight: 800; font-size: 15px;
+    color: #cfe4ff; background: linear-gradient(135deg, #22304a, #182338); border: 1px solid #2d4260; }
+  .whoami .wtxt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .whoami .wtxt > b { font-size: 13px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill.mini { border: 0; background: transparent; padding: 0; font-size: 11px; gap: 5px; }
+  /* the characters rail: every char the panel sees, click = switch; under it the Adrenaline windows (the agent) */
+  #charList, #winList { display: grid; gap: 3px; padding: 0 0 10px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+  #charList .none, #winList .none { color: var(--dim); font-size: 11.5px; padding: 4px 10px 8px; line-height: 1.5; }
+  .wact { padding: 2px 8px; font-size: 11px; border-radius: 7px; flex: none; }
+  .wact.go { color: var(--ok); border-color: rgba(65, 214, 165, .4); }
+  .wact.go:hover { background: rgba(65, 214, 165, .12); border-color: var(--ok); }
+  .wact.halt { color: var(--warn); border-color: rgba(255, 191, 90, .35); }
+  .wact.halt:hover { background: rgba(255, 191, 90, .1); border-color: var(--warn); }
+  .crow { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; min-width: 0; }
+  .crow:hover { background: var(--panel2); }
+  .crow.on { background: #152339; border-color: #27456d; }
+  .crow .cinfo { min-width: 0; flex: 1; }
+  .crow .cinfo b { display: block; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .crow .cinfo small { display: block; color: var(--dim); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .crow.on .cinfo small { color: var(--muted); }
+  .cdot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #2b3444; border: 1px solid #3a4558; }
+  .cdot.ok { background: var(--warn); border-color: transparent; }
+  .cdot.run { background: var(--ok); border-color: transparent; box-shadow: 0 0 8px rgba(65, 214, 165, .8); animation: cpulse 2.2s ease-in-out infinite; }
+  .cdot.bad { background: var(--bad); border-color: transparent; box-shadow: 0 0 8px rgba(255, 107, 122, .7); }
+  @keyframes cpulse { 50% { box-shadow: 0 0 2px rgba(65, 214, 165, .25); } }
+  .cbadge { flex: none; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 800;
+    background: rgba(255, 107, 122, .15); color: var(--bad); border: 1px solid rgba(255, 107, 122, .4); }
   .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 99px; font-size: 12px; white-space: nowrap;
     background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
   .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
@@ -112,19 +141,21 @@
   .stat { display: flex; flex-direction: column; align-items: center; line-height: 1.2; }
   .stat b { font-size: 15px; }
   .stat span { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
-  #go { min-width: 128px; height: 40px; font-size: 14px; font-weight: 700; border-radius: 10px; }
-  #go.start { background: linear-gradient(180deg, #3fcf9f, #23a57b); border-color: #4dd4ac; color: #04150f; }
+  #go { min-width: 128px; height: 40px; font-size: 14px; font-weight: 700; border-radius: 11px; }
+  #go.start { background: linear-gradient(180deg, #3fcf9f, #23a57b); border-color: #4dd4ac; color: #04150f; box-shadow: 0 2px 14px rgba(65, 214, 165, .25); }
   #go.start:hover { background: linear-gradient(180deg, #52dcae, #2bb387); }
   #go.pause { background: linear-gradient(180deg, #ffc86b, #f0a232); border-color: #ffbf5a; color: #1d1203; }
   #go.pause:hover { background: linear-gradient(180deg, #ffd27f, #f5ad45); }
   #go .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  #side { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; padding: 10px 8px; gap: 2px; min-height: 0; }
-  #side .nav { display: flex; align-items: center; gap: 10px; width: 100%; justify-content: flex-start; padding: 9px 12px; border-radius: 9px;
+  #side { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; padding: 10px 8px; gap: 2px; min-height: 0; overflow-y: auto; }
+  #side .nav { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; justify-content: flex-start; padding: 9px 12px; border-radius: 9px;
     border: 1px solid transparent; background: transparent; color: var(--muted); font-weight: 600; }
   #side .nav:hover { background: var(--panel2); color: var(--text); }
-  #side .nav.on { background: #172a42; border-color: #24476e; color: #fff; }
+  #side .nav.on { background: #152339; border-color: #24476e; color: #fff; }
+  #side .nav.on::before { content: ''; position: absolute; left: -2px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px;
+    background: linear-gradient(180deg, var(--accent), #41d6a5); }
   #side .nav .n { margin-left: auto; font-size: 11px; color: var(--dim); font-weight: 600; }
   #side .foot { margin-top: auto; display: grid; gap: 8px; padding: 10px 6px 2px; border-top: 1px solid var(--line); }
   #side .foot select { width: 100%; }
@@ -135,7 +166,7 @@
   .ph { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .ph h2 { margin: 0; font-size: 16px; font-weight: 650; }
   .ph .sub { color: var(--muted); font-size: 12.5px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+  .card { background: linear-gradient(180deg, #121826, #0f141d); border: 1px solid var(--line); border-radius: 13px; padding: 12px 14px; min-width: 0; }
   .card > h3 { margin: 0 0 10px; font-size: 13px; font-weight: 650; display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
   .card > h3 .sub { font-weight: 400; color: var(--muted); font-size: 12px; }
   .scroll { overflow: auto; min-height: 0; }
@@ -228,6 +259,15 @@
   .tp.I { color: #3ddc84; border-color: #2a6b4a; background: rgba(61, 220, 132, .08); }
   .tp.A { color: #9aa4b2; border-color: #3a4254; background: rgba(154, 164, 178, .08); }
 
+  /* ===== farm type: the mode cards ===== */
+  .fmodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
+  .fmode { border: 1px solid var(--line2); border-radius: 12px; padding: 12px 14px; cursor: pointer; background: var(--panel2); display: grid; gap: 6px; align-content: start; }
+  .fmode:hover { border-color: #46536a; }
+  .fmode.on { border-color: var(--accent); background: #142741; box-shadow: 0 0 0 3px rgba(90, 169, 255, .12); }
+  .fmode b { font-size: 14px; }
+  .fmode.on b { color: var(--accent); }
+  .fmode span { color: var(--muted); font-size: 12px; line-height: 1.5; }
+
   /* ===== mobs ===== */
   table.mobs { width: 100%; border-collapse: collapse; }
   table.mobs th { position: sticky; top: 0; background: var(--panel); text-align: left; font-size: 10.5px; color: var(--dim); text-transform: uppercase;
@@ -264,6 +304,17 @@
   .log div { white-space: pre-wrap; word-break: break-word; padding: 1px 0; border-bottom: 1px solid #151a22; }
   .log span { color: var(--dim); margin-right: 8px; }
 
+  /* the way / friends editor windows */
+  #wayBox, #friendBox { position: fixed; inset: 0; background: rgba(4, 7, 11, .62); z-index: 55; display: none; place-items: center; }
+  #wayBox.show, #friendBox.show { display: grid; }
+  #wayBox .wcard, #friendBox .wcard { width: min(600px, 92vw); max-height: 82vh; overflow: auto; background: var(--panel); border: 1px solid var(--line2);
+    border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); }
+  #wayBox h3, #friendBox h3 { margin: 0 0 10px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  .fchip { display: inline-flex; align-items: center; gap: 6px; background: var(--panel2); border: 1px solid var(--line2); border-radius: 999px;
+    padding: 3px 6px 3px 10px; margin: 2px 4px 2px 0; font-size: 12px; }
+  .fchip button { border: 0; background: none; color: var(--dim); cursor: pointer; padding: 0 2px; font-size: 12px; }
+  .fchip button:hover { color: var(--danger, #e66); }
+
   #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); opacity: 0; pointer-events: none; transition: .2s;
     background: #0e1a2a; border: 1px solid #2f6299; color: #fff; padding: 9px 16px; border-radius: 10px; box-shadow: var(--shadow); z-index: 50; max-width: 70vw; }
   #toast.show { opacity: 1; transform: translateX(-50%); }
@@ -274,8 +325,8 @@
 <div id="app">
   <header id="top">
     <div class="brand"><span class="logo"><svg class="i" viewBox="0 0 24 24"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/><path d="m19 21 2-2"/></svg></span><b>PvE Panel</b></div>
-    <div class="charpick"><span class="lbl">Character</span><select id="charSel" title="Whose farm this is"></select></div>
-    <span id="botPill" class="pill"></span>
+    <div class="whoami" title="Whose farm this is - switch on the left"><span class="ava" id="charAva">?</span>
+      <div class="wtxt"><b id="charName">—</b><span id="botPill" class="pill mini"></span></div></div>
     <div id="livebox">
       <span id="phase" class="phase">—</span>
       <span id="what" class="muted">—</span>
@@ -293,12 +344,19 @@
   </header>
 
   <nav id="side">
+    <div class="lbl" style="padding:2px 10px 7px">Characters</div>
+    <div id="charList"></div>
+    <div class="lbl" style="padding:2px 10px 7px" title="Every window of this Adrenaline, through winagent.txt run in one of them. Start / stop pve.txt in any window from here">Windows</div>
+    <div id="winList"></div>
     <button class="nav" data-page="fight"><svg class="i" viewBox="0 0 24 24"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/></svg>Fight<span class="n" id="nRules"></span></button>
+    <button class="nav" data-page="farmtype"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Farm type<span class="n" id="nFarm"></span></button>
     <button class="nav" data-page="mobs"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>Targets<span class="n" id="nMobs"></span></button>
     <button class="nav" data-page="map"><svg class="i" viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Map</button>
     <button class="nav" data-page="buffs"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>Buffs &amp; shop</button>
     <button class="nav" data-page="human"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Human<span class="n" id="nHuman"></span></button>
     <button class="nav" data-page="alerts"><svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Alerts &amp; misc</button>
+    <button class="nav" data-page="presets"><svg class="i" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z"/><path d="m3 12.5 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>Presets</button>
+    <button class="nav" data-page="tools"><svg class="i" viewBox="0 0 24 24"><path d="M14.5 6.5a4.2 4.2 0 0 0-5.6 5.6L3 18l3 3 5.9-5.9a4.2 4.2 0 0 0 5.6-5.6l-2.8 2.8-2.5-2.5z"/></svg>Tools<span class="n" id="nBp"></span></button>
     <button class="nav" data-page="log"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Log</button>
     <div class="foot">
       <div class="small" id="mapNote">Map: —</div>
@@ -309,23 +367,11 @@
   <main>
     <!-- ===== fight ===== -->
     <section class="page" id="pgFight" data-page="fight">
-      <div class="ph"><h2>Fight rules</h2><span class="sub">by priority: every moment the highest rule that may go is used — skills, items, actions, like the bot's Fight settings</span></div>
+      <div class="ph"><h2>Fight rules</h2><span class="sub">by priority: every moment the highest rule that may go is used — skills, items, actions, like the bot's Fight settings</span><span class="sp"></span><span id="presetBarF" class="row"></span></div>
       <div id="rulesWrap">
-        <div class="addbar" id="farmBar">
-          <span class="muted">Farm type</span>
-          <div class="seg" id="farmMode">
-            <button data-m="solo" title="the usual farm: one target at a time, the rules by priority">By priorities</button>
-            <button data-m="pack" title="gather a pack first (the old AoE farm way): run to the nearest free mob, cast the taunt round me with NO target, the pile comes, the next one... The fight starts when enough mobs are on me, no free ones are left, HP is under 50 % or no new mob came for 20 s. Then the rules work as usual on the pack">AoE packs</button>
-          </div>
-          <span id="pullFields" style="display:contents">
-            <span class="muted" style="margin-left:10px">taunt</span>
-            <span class="ico" id="pullIco">S</span>
-            <div class="pick" id="pullPick" style="width:240px"><input id="pullName" placeholder="Pull skill: name or ID…" autocomplete="off"><div class="list"></div></div>
-            <span class="muted">cast from</span><input type="number" id="pullRange" min="100" max="2000" step="50" style="width:76px" title="run up to the free mob and cast from this far (Provoke reaches 600)">
-            <span class="muted">gather</span><input type="number" id="pullSize" min="1" max="99" style="width:60px" title="this many mobs on me - stop pulling, fight"><span class="muted">mobs, then fight</span>
-            <span class="muted">swap target</span><input type="number" id="pullSwap" min="300" max="10000" step="100" style="width:72px" title="in the pack fight the target is changed this often (ms), picking the mob whose polearm swing catches the most of the pile - the splash, the stuns and the vamp walk over all of them"><span class="muted">ms</span>
-            <label class="ck" title="never stand while gathering: run at the pile, and once close while the taunt reloads - on toward the next one; the run bends a little to the side when the aggroed mobs chasing us are in the way, so it does not go through them"><input type="checkbox" id="pullMove"> pull on the move</label>
-          </span>
+        <div class="addbar" style="justify-content:space-between">
+          <span class="muted">Farm type: <b id="fightFarmNote" class="mono" style="color:var(--text)">—</b></span>
+          <button class="ghost" onclick="showPage('farmtype')">Change it on the Farm type page →</button>
         </div>
         <div class="addbar">
           <div class="seg" id="addType"><button data-t="S" class="on">Skills</button><button data-t="I">Items</button><button data-t="A">Actions</button><button data-t="T">Attack</button><button data-t="D" title="take an own buff off, as an alt-click on its icon (e.g. the fight toggle between packs: condition «Between packs»)">Dispel</button></div>
@@ -356,6 +402,45 @@
         </div>
       </div>
       <div id="editor" hidden></div>
+    </section>
+
+    <!-- ===== farm type: solo / AoE packs / rooms, each with its own settings ===== -->
+    <section class="page" id="pgFarm" data-page="farmtype" hidden>
+      <div class="ph"><h2>Farm type</h2><span class="sub">how the mobs are taken — pick a mode, set its own block; the fight rules, targets and buffs apply in every mode</span><span class="sp"></span><span id="presetBarT" class="row"></span></div>
+      <div class="scroll" style="flex:1; min-height:0">
+        <div class="fmodes">
+          <div class="fmode" data-m="solo"><b>By priorities</b><span>one target at a time: the best mob by the Targets priorities, the rotation kills it, on to the next</span></div>
+          <div class="fmode" data-m="pack"><b>AoE packs</b><span>gather a pile with the taunt first — no fight until it is big enough — then the stuns, Provoke and the polearm splash eat it standing</span></div>
+          <div class="fmode" data-m="rooms"><b>Rooms</b><span>the rooms drawn on the map, one after another: the fullest first (or in the drawn order), each farmed by its own room mode; cleared — the next</span></div>
+        </div>
+        <div class="grid2" style="margin-top:12px">
+          <div class="card" id="fcSolo" hidden>
+            <h3>By priorities <span class="sub">nothing extra to set here</span></h3>
+            <div class="hint" style="line-height:1.7">One mob at a time: the Targets page decides which goes first, the Fight rotation kills it. All the knobs live there.</div>
+          </div>
+          <div class="card" id="fcPack">
+            <h3>AoE packs <span class="sub">also used inside PACK / AUTO rooms</span></h3>
+            <div class="f"><label>Taunt skill</label><div class="row"><span class="ico" id="pullIco">S</span><div class="pick" id="pullPick" style="width:240px"><input id="pullName" placeholder="Pull skill: name or ID…" autocomplete="off"><div class="list"></div></div></div><div class="h">the AoE taunt cast round me with NO target (Provoke)</div></div>
+            <div class="f"><label>Cast from</label><div class="row"><input type="number" id="pullRange" min="100" max="2000" step="50" style="width:76px"><span class="muted">units (Provoke reaches 600)</span></div></div>
+            <div class="f"><label>Gather</label><div class="row"><input type="number" id="pullSize" min="1" max="99" style="width:60px"><span class="muted">mobs, then fight · in a room: the whole room</span></div></div>
+            <div class="f"><label>Swap target</label><div class="row"><input type="number" id="pullSwap" min="300" max="10000" step="100" style="width:72px"><span class="muted">ms — the splash and the vamp walk over the pile</span></div></div>
+            <div class="f"><label>On the move</label><label class="ck" title="never stand while gathering: run at the pile, bending round the chasers"><input type="checkbox" id="pullMove"> pull on the move</label></div>
+            <div class="f"><label>Smart pull</label><label class="ck" title="the next mob to pull is weighed by the free mobs round it ÷ the distance: the run goes pile to pile, lone stragglers go last, and the gather ends near the next pile. Off = just the nearest mob (zigzags)"><input type="checkbox" id="pullSmart"> run pile to pile, stragglers last</label></div>
+            <div class="f"><label>Next pack early</label><div class="row"><input type="number" id="pullRestart" min="0" max="99" style="width:56px"><span class="muted">mobs left → gather on, they come along · 0 = off</span></div><div class="h">no dead pause between packs: the leftovers chase us and die in the new pile. Mind: the between-packs rules (btw+) fire only when NOBODY is on us</div></div>
+            <div class="f"><label>Mass taunt</label><div class="row"><span class="ico" id="massIco">S</span><div class="pick" id="massPick" style="width:240px"><input id="massName" placeholder="extra mass aggro: name or ID… (0 = off)" autocomplete="off"><div class="list"></div></div></div><div class="h">a second, bigger AoE aggro cast during the gather when enough free mobs stand round me — a few piles grabbed in one go</div></div>
+            <div class="f" id="massRow"><label>…cast when</label><div class="row"><input type="number" id="massMin" min="2" max="99" style="width:56px"><span class="muted">free mobs within</span><input type="number" id="massR" min="100" max="2000" step="50" style="width:72px"><span class="muted">units of me</span></div></div>
+          </div>
+          <div class="card" id="fcRooms">
+            <h3>Rooms <span class="sub">drawn in the map editor (tool Room); each room's min mobs / mode / prio — the editor's room panel</span></h3>
+            <div class="f"><label>Order</label><div class="seg" id="roomOrder"><button data-o="auto" title="the room with the most free mobs (its min met, prio weighs it)">The fullest first</button><button data-o="turn" title="the drawn order, round and round">In the drawn order</button></div></div>
+            <div class="f"><label>Between rooms</label><div class="row"><input type="number" data-pair="room_wait" min="0" style="width:60px"><span class="muted">–</span><input type="number" data-pair="room_wait" min="0" style="width:60px"><span class="muted">s pause (random)</span></div></div>
+            <div class="f"><label>Players</label><label class="ck"><input type="checkbox" data-k="room_players"> a room with another player inside is skipped (30 s)</label></div>
+            <div class="f"><label>Look at a room</label><div class="row"><input type="number" data-k="room_look" min="10" step="10" style="width:68px"><span class="muted">s unseen → go and check its respawn</span></div></div>
+            <table class="mobs" style="margin-top:8px"><thead><tr><th>Room</th><th style="width:70px">Mobs</th><th style="width:60px">Min</th><th style="width:80px">Mode</th></tr></thead><tbody id="roomsBody"></tbody></table>
+            <div class="empty" id="roomsEmpty" hidden>The map has no rooms yet — draw them in the editor (tool Room) and Save; the bot reports them here live</div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- ===== targets / mob priority ===== -->
@@ -392,7 +477,9 @@
           <h4>Map of this character</h4>
           <select id="gridSel"></select>
           <div class="mapstat" id="mapStat">—</div>
-          <div class="row"><button id="gridEdit">Open in the editor</button><button id="gridReload" title="The bot loads the map file again (after you saved it in the editor this happens by itself)">Reload in the bot</button></div>
+          <label class="ck" title="the panel cuts the walkable window out of PvePanel\data\geodata round the character and the bot moves by it (the window follows him). No map picked: he may go anywhere. A map picked: its walk area becomes the farm BOUNDARY - inside it the geodata rules, a 600-unit strip past it is seen and taunted into but never run, and the map's spots, rooms, rails and teleport still work"><input type="checkbox" data-k="geo"> geodata movement (a picked map = the boundary)</label>
+          <div class="row" title="the steepest climb per 16-unit cell he still walks: 64 = everything the game allows, lower = flat ground only (steeper slopes are seen across but never run). 40 skips most ridge climbs"><span class="muted">max climb</span><input type="number" data-k="geo_slope" min="16" max="64" step="4" style="width:60px"><span class="muted">per cell · 64 = game limit, lower = flatter paths</span></div>
+          <div class="row"><button id="gridEdit">Open in the editor</button><button id="gridReload" title="The bot loads the map file again (after you saved it in the editor this happens by itself)">Reload in the bot</button><button id="geoView" hidden title="Show the geodata window the bot walks by right now - green = runs, blue = seen and shot into, red = wall. It refreshes by itself as the window follows the character; drawing a zone right over it works (Farm zone in the editor)">Geo view</button></div>
         </div>
         <div class="sec">
           <h4>No target</h4>
@@ -401,13 +488,9 @@
           <div class="row"><span class="muted">no map: farm within</span><input type="number" data-k="radius" min="100" step="50"><span class="muted">of the start</span></div>
         </div>
         <div class="sec">
-          <h4>Way back to the spot</h4>
-          <input data-k="teleport" placeholder="teleport bypass: _bbs_teleport?id=…" title="After a death (Alerts & misc: When I die = to the village and back to the spot), or started far from the map: Aden → the buffer, supplies → the teleport NPC → this teleport → the map's rail from the landing point → the spot (★, else Safe). Empty = the map's own (K teleport)" style="width:100%">
-          <div class="row" style="margin-top:6px"><span class="muted">NPC ID</span><input type="number" data-k="gk_npc" style="width:92px" title="the NPC in town that gets the teleport bypass: its dialog is opened, then the bypass is sent (30848 = the Aden gatekeeper)">
-            <span class="muted">stands at</span><input data-k="gk_point" placeholder="x y z" style="width:150px; flex:1" title="where it stands - the bot walks there first (147684 25918 -2008 = next to the Aden gatekeeper)"></div>
-          <div id="hopList"></div>
-          <div class="row" style="margin-top:6px"><button id="hopAdd" class="ghost" title="one more hop after the landing: walk to its point, talk to its NPC (0 = none) and send its bypass - a PvE-zone teleporter, a second gatekeeper... The hops run in order; a hop with no bypass is just the walk">+ add a hop</button></div>
-          <label class="ck" style="margin-top:6px" title="standing where one of the extra hops' NPC is already in sight: the way back goes on right from that hop - no Aden, no earlier hops. Off = always the full way through Aden"><input type="checkbox" data-k="hop_resume"> continue from a hop in sight (no Aden)</label>
+          <h4>Way to the location</h4>
+          <div class="hint">The way lives with the MAP: pick a named way and it is written into the map (K way) — any character on this map gets there the same. ✎ opens the way editor.</div>
+          <div class="row" style="margin:6px 0"><span class="muted">Way</span><select id="waySel" style="flex:1; min-width:0" title="a NAMED way (ways.pve): teleport + gatekeeper + hops under one name. Picked here, it is written into the MAP (K way)"></select><button id="wayEdit" class="icon" title="edit this way in a window: the teleport, the gatekeeper, the hops">✎</button></div>
           <div class="mapstat" id="wayStat">—</div>
         </div>
         <div class="sec" style="border-bottom:0; padding-bottom:4px"><h4>Maps <span class="sp"></span><button id="mapNew" class="ghost" title="A new empty map in the editor">+ New</button><button id="mapOpenOld" class="ghost" title="Open an old map (Library\Nav), a bot zone or a run in the editor">Open…</button></h4></div>
@@ -500,9 +583,11 @@
       <div class="ph"><h2>Alerts &amp; misc</h2></div>
       <div class="grid2 scroll">
         <div class="card">
-          <h3>Players</h3>
+          <h3>Players &amp; chat</h3>
           <div class="f"><label>Alert: a player closer than</label><div class="row"><input type="number" data-k="player_alert" min="0" step="100"><span class="muted">0 = off</span></div></div>
-          <div class="f"><label>Never alert / answer</label><textarea id="noAlert" rows="4" placeholder="own chars, friends: one nick per line"></textarea></div>
+          <div class="f"><label>Private message</label><label class="ck"><input type="checkbox" data-k="pm_alert"> alert on every incoming PM (sound, blink)</label></div>
+          <div class="f"><label>White chat closer than</label><div class="row"><input type="number" data-k="chat_alert" min="0" max="10000" step="100" style="width:80px"><span class="muted">units · 0 = off</span></div><div class="h">a stranger wrote in the general chat within this range (party and NPC lines stay silent); works on pause and on the way too</div></div>
+          <div class="f"><label>Never alert / answer</label><div class="row"><div id="friendList" class="mapstat" style="flex:1; min-height:30px; cursor:pointer" title="double click to edit"></div><button id="friendEdit" class="icon" title="edit the list: pick the players around, or type any nick">✎</button></div><div class="h">one GLOBAL list for all characters (friends.pve): these nicks never raise the player / chat alerts and are never answered in PvP</div></div>
         </div>
         <div class="card">
           <h3>PvP answer</h3>
@@ -522,6 +607,41 @@
       </div>
     </section>
 
+    <!-- ===== presets: the farm preset / the map & way, reusable between characters ===== -->
+    <section class="page" id="pgPresets" data-page="presets" hidden>
+      <div class="ph"><h2>Presets</h2><span class="sub">a character = a farm preset (rules, targets, buffs, human) + a map &amp; way (grid, teleport, hops) + its own run / profile. Save either part once, apply it to any character</span></div>
+      <div class="grid2 scroll">
+        <div class="card">
+          <h3>Farm preset <span class="sub">fight rules · farm type · targets · buffs &amp; supplies · human &amp; AFK</span></h3>
+          <div id="presetRowsP" style="display:grid; gap:4px"></div>
+          <div class="row" style="margin-top:10px"><input id="presetNameP" placeholder="preset name (letters, digits, - _)" style="flex:1"><button id="presetSaveP" class="primary">Save current as</button></div>
+          <div class="hint" style="margin-top:6px">★ = the default: a NEW character gets it by itself the first time it shows up in the panel</div>
+        </div>
+        <div class="card">
+          <h3>Map &amp; way back <span class="sub">map · teleport bypass · gatekeeper · hops · after a death</span></h3>
+          <div id="presetRowsL" style="display:grid; gap:4px"></div>
+          <div class="row" style="margin-top:10px"><input id="presetNameL" placeholder="location name (letters, digits, - _)" style="flex:1"><button id="presetSaveL" class="primary">Save current as</button></div>
+          <div class="hint" style="margin-top:6px">★ = the default for new characters</div>
+        </div>
+        <div class="card">
+          <h3>What stays the character's own</h3>
+          <div class="hint" style="line-height:1.7">Start / pause, the bot profile (.xml), the Focus knob, debug, the never-alert nicks and the alert distances never travel with a preset — they belong to the character.<br><br>Applying a preset overwrites its part of the settings at once (autosaved as usual); the other parts stay as they are.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== tools: the caught bypasses ===== -->
+    <section class="page" id="pgTools" data-page="tools" hidden>
+      <div class="ph"><h2>Tools</h2><span class="sub">pve.txt doubles as the bypass sniffer: click teleports / buttons in the game on this character — they land here, no separate sniffer script. The sniffer listens ONLY while this page is open (a couple of seconds to wake) — closed, the bot runs clean</span></div>
+      <div class="card" style="flex:1; display:flex; flex-direction:column; min-height:0">
+        <h3>Caught bypasses <span class="sub">the last 15, newest first · with the NPC next to you and where you stood — ready for the way back</span></h3>
+        <div class="scroll" style="flex:1">
+          <table class="mobs"><thead><tr><th style="width:70px">Time</th><th style="width:220px">NPC next to me</th><th>Bypass</th><th style="width:300px"></th></tr></thead><tbody id="bpBody"></tbody></table>
+          <div class="empty" id="bpEmpty">Nothing caught yet. pve.txt must be running on the character (restart it after today's update), then click a teleport / a Community Board button in the game</div>
+        </div>
+      </div>
+    </section>
+
     <!-- ===== log ===== -->
     <section class="page" id="pgLog" data-page="log" hidden>
       <div class="ph"><h2>Log</h2><span class="sub">the bot's last lines (also in the bot window)</span></div>
@@ -533,6 +653,30 @@
   </main>
 </div>
 <div id="toast"></div>
+
+<!-- the way editor window: the teleport, the gatekeeper and the hops of a named way (ways.pve) -->
+<div id="wayBox">
+  <div class="wcard">
+    <h3>Way: <b id="wayBoxName">—</b><span class="sp"></span><button id="wayClose" class="icon ghost" title="Close">✕</button></h3>
+    <input id="wayTp" placeholder="teleport bypass: _bbs_teleport?id=…" title="Aden → the buffer, supplies → the gatekeeper gets this bypass → the hops → the map (the rail if drawn, else the geodata)" style="width:100%">
+    <div class="row" style="margin-top:6px"><span class="muted">NPC ID</span><input type="number" id="wayGk" placeholder="30848" style="width:92px" title="the NPC in town that gets the teleport bypass (empty = the Aden gatekeeper)">
+      <span class="muted">stands at</span><input id="wayGkPt" placeholder="x y z" style="width:150px; flex:1" title="where it stands - the bot walks there first"></div>
+    <div id="hopList"></div>
+    <div class="row" style="margin-top:6px"><button id="hopAdd" class="ghost" title="one more hop after the landing: walk to its point, talk to its NPC (0 = none) and send its bypass - a PvE-zone teleporter, a second gatekeeper... The hops run in order; a hop with no bypass is just the walk">+ add a hop</button></div>
+    <label class="ck" style="margin-top:6px" title="standing where one of the hops' NPC is already in sight: the way goes on right from that hop - no Aden. Off = always the full way through Aden"><input type="checkbox" id="wayResume"> continue from a hop in sight (no Aden)</label>
+    <div class="row" style="margin-top:12px"><button id="waySave" class="primary">Save as…</button><span class="hint">into ways.pve, and set for the active map</span></div>
+  </div>
+</div>
+
+<div id="friendBox">
+  <div class="wcard">
+    <h3>Never alert / answer <span class="sub">global - friends.pve, every character reads it</span><span class="sp"></span><button id="friendClose" class="icon ghost" title="Close">✕</button></h3>
+    <div id="friendChips" style="margin-bottom:10px"></div>
+    <div class="row"><input id="friendAdd" placeholder="any nick…" style="flex:1" autocomplete="off"><button id="friendAddBtn">Add</button></div>
+    <h3 style="margin-top:12px">Players around <b id="friendCharName" class="mono"></b></h3>
+    <div id="friendNear"></div>
+  </div>
+</div>
 
 <script>
 'use strict';
@@ -563,17 +707,18 @@ async function apiJson(u) { return (await apiGet(u)).json(); }
 // ===== the settings model (<char>.pve) =====
 const DEF = { run: '0', run_id: '', grid: '', grid_ver: '', spam_ms: 100, target_range: 900, see_first: 1, map_hunt: 1, aggro_range: 900, height: 400, radius: 900,
   pick: 'hp', onus_first: 1, switch: 1, skip_champ: 1, champ_hp: 100000, roam: 1, roam_wait: '3000 5000', auto_attack: 1,
-  rebuff_id: 0, rebuff_left: 600, rebuff_hold: 30, player_alert: 0, champ_alert: 1, pvp: 0, pvp_delay: '700 1500',
+  rebuff_id: 0, rebuff_left: 600, rebuff_hold: 30, player_alert: 0, champ_alert: 1, pm_alert: 1, chat_alert: 1500, pvp: 0, pvp_delay: '700 1500',
   profile: '', weapon: 0, death: 'wait', debug: 0,
   human: 1, h_clicks: 1, h_piece: '350 800', h_side: 15, h_stop: '120 300', h_closer: '100 120', h_press: '0 120', h_pick: '400 1200', h_spawn: '2000 5000',
   afk: 1, afk_sit: 1, afk_every: '40 80', afk_for: '3 10',
   h_multi: 3, h_rebuff: '0 40', h_selfbuff: '500 4000', h_forget: 10, h_forget_s: '20 120',
   h_after: '250 1500 n 600 250', h_after_pct: 18, h_after_long: '1500 5500', h_aim: '120 900 n 300 150', h_gap: '40 1200 n 260 180',
-  h_run: '50 700 n 220 120', h_focus: 50, teleport: '',
+  h_run: '50 700 n 220 120', h_focus: 50, geo: 0, geo_slope: 40,
   farm: 'solo', pull_skill: 286, pull_range: 550, pull_size: 10, pull_swap: 1200, pull_move: 0,
-  gk_npc: 30848, gk_point: '147684 25918 -2008', town_wait: '4 8', hop_resume: 1 };
+  pull_smart: 1, pull_restart: 1, pull_mass: 0, pull_mass_r: 600, pull_mass_min: 4,
+  room_order: 'auto', room_wait: '2 6', room_players: 1, room_look: 60, town_wait: '4 8', preset: '' };
 const KEYS = Object.keys(DEF);
-function defaultCfg() { return { ...DEF, rebuff_bypass: [], noalert: [], supply: [], rules: [], mobs: [], hops: [] }; }
+function defaultCfg() { return { ...DEF, rebuff_bypass: [], noalert: [], supply: [], rules: [], mobs: [] }; }
 function newRule(p) {
   return { on: true, type: 'S', id: 0, name: '', target: 'mob', dmin: 0, dmax: 900, move: true, reuse: 0, iffail: false, toggle: false, repeat: true,
     around: 0, ar: 200, aggro: false, cmp: 0, n: 3, mobReuse: 0, mobMode: 0, mobIds: [], conds: [{ k: '', v: '' }, { k: '', v: '' }, { k: '', v: '' }, { k: '', v: '' }], ...p };
@@ -598,7 +743,6 @@ function parseCfg(text) {
     else if (k === 'mob') { const f = v.split('|'); const id = num(f[0], 0); if (id > 0) c.mobs.push({ id, prio: num(f[1], 3), name: (f[2] || '').trim() }); }
     else if (k === 'supply') { const f = v.split('|'); const id = num(f[0], 0); if (id > 0) c.supply.push({ id, min: num(f[1], 0), max: num(f[2], 0) }); }
     else if (k === 'pull') { if (v === '1') c.farm = 'pack'; }   // the older key
-    else if (k === 'hop') { if (c.hops.length < 15) { const f = v.split('|'); c.hops.push({ npc: num(f[0], 0), point: (f[1] || '').trim(), bp: (f[2] || '').trim() }); } }
     else if (k === 'rebuff_bypass') c.rebuff_bypass = v.split('|').map(x => x.trim()).filter(Boolean);
     else if (k === 'noalert') c.noalert = v.split('|').map(x => x.trim()).filter(Boolean);
     else if (k in DEF) c[k] = typeof DEF[k] === 'number' ? num(v, DEF[k]) : v;
@@ -624,7 +768,6 @@ function cfgText(c) {
   c.rules.forEach((r, i) => { if (r.id > 0) L.push(ruleText(r, i)); });
   for (const m of c.mobs) L.push('mob=' + m.id + '|' + m.prio + '|' + clean(m.name));
   for (const s of c.supply) L.push('supply=' + s.id + '|' + Math.round(num(s.min, 0)) + '|' + Math.round(num(s.max, 0)));
-  for (const h of c.hops) L.push('hop=' + Math.round(num(h.npc, 0)) + '|' + clean(h.point) + '|' + clean(h.bp));
   return L.join('\r\n') + '\r\n';
 }
 
@@ -656,6 +799,17 @@ async function saveNow() {
     const r = await fetch('/api/file?name=' + encodeURIComponent(cur + '.pve'), { method: 'PUT', headers: HDR, body: text });
     if (!r.ok) throw new Error(await r.text());
     cfgSaved = text; cfgMod = Number(await r.text()) || Date.now(); saveErr = '';
+    // a bound farm preset is an entity: the edit goes into preset-<name>.pve too (its own part counts)
+    const pn = (cfg.preset || '').trim();
+    if (pn) {
+      const sig = presetSig(cfg);
+      if (sig !== presetPushed) {
+        try {
+          const r2 = await fetch('/api/file?name=' + encodeURIComponent('preset-' + pn + '.pve'), { method: 'PUT', headers: HDR, body: text });
+          if (r2.ok) presetPushed = sig;
+        } catch (e2) {}
+      }
+    }
   } catch (e) { saveErr = e.message; }
   saving = false;
   if (saveAgain) { saveAgain = false; await saveNow(); }
@@ -670,16 +824,26 @@ function renderSave() {
 }
 
 // ===== the characters and their files =====
+// preset / location files live next to the char files: preset-<name>.pve, loc-<name>.pve, defaults.pve
+const SPECIAL = t => t === 'defaults' || t === 'ways' || t === 'friends' || t === 'sniff' || /^(preset|loc)-/i.test(t);
+let presetFiles = { p: [], l: [] };
 async function pollList() {
   let list; try { list = await apiJson('/api/list'); } catch (e) { return; }
-  const seen = new Set();
+  const seen = new Set(), pf = { p: [], l: [] };
   for (const f of list) {
     const m = /^(.+)\.pve(\.json)?$/i.exec(f.name); if (!m) continue;
-    const t = m[1]; seen.add(t);
+    const t = m[1];
+    if (SPECIAL(t)) {
+      if (!m[2]) { const pm = /^(preset|loc)-(.+)$/i.exec(t); if (pm) pf[pm[1].toLowerCase() === 'preset' ? 'p' : 'l'].push(pm[2]); }
+      continue;
+    }
+    seen.add(t);
     const c = chars[t] || (chars[t] = { stMod: 0, st: null, stAt: 0, hasCfg: false });
-    if (m[2]) { if (f.mod !== c.stMod) { c.stMod = f.mod; if (t !== cur && !c.st) readState(t); } } else c.hasCfg = true;
+    if (m[2]) { if (f.mod !== c.stMod) { c.stMod = f.mod; if (t !== cur && Date.now() - (c.readAt || 0) > 2000) { c.readAt = Date.now(); readState(t).then(ch => { if (ch) renderChars(); }); } } } else c.hasCfg = true;
   }
   for (const t of Object.keys(chars)) if (!seen.has(t)) delete chars[t];
+  if (JSON.stringify(pf) !== JSON.stringify(presetFiles)) { presetFiles = pf; renderPresetBar(); if (page === 'presets') renderPresets(); }
+  else presetFiles = pf;
   renderChars();
   if (!cur || !chars[cur]) { const want = store.get('char'); const tags = Object.keys(chars); if (tags.length) await pickChar(chars[want] ? want : tags[0]); }
 }
@@ -695,30 +859,43 @@ async function readState(t) {
     return true;
   } catch (e) { return false; }
 }
+// the characters rail on the left: every char the panel knows, its live state, click = switch
+const PHASE_T = { farm: 'Farming', paused: 'Paused', rebuff: 'Rebuff', dead: 'Dead', afk: 'AFK', return: 'Going back' };
 function renderChars() {
-  const sel = $('charSel'), tags = Object.keys(chars).sort((a, b) => charLabel(a).localeCompare(charLabel(b)));
+  const box = $('charList'), tags = Object.keys(chars).sort((a, b) => charLabel(a).localeCompare(charLabel(b)));
   const on = t => chars[t].st && Date.now() - chars[t].stMod < FRESH_MS;
-  const sig = tags.map(t => t + (on(t) ? 1 : 0)).join('|') + '#' + cur;
-  if (sel.dataset.sig !== sig && document.activeElement !== sel) {
-    sel.dataset.sig = sig; sel.textContent = '';
-    if (!tags.length) sel.append(el('option', { value: '', text: 'no character yet' }));
-    for (const t of tags) sel.append(el('option', { value: t, text: (on(t) ? '● ' : '○ ') + charLabel(t) }));
-    if (cur) sel.value = cur;
+  const sig = tags.map(t => {
+    const c = chars[t], run = c.st && c.st.run;
+    return t + '§' + (on(t) ? 1 : 0) + (run ? (run.on ? 1 : 0) + '§' + (run.phase || '') + '§' + run.kills + '§' + (run.alert || '') : '');
+  }).join('|') + '#' + cur;
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig; box.textContent = '';
+    if (!tags.length) box.append(el('div', { class: 'none', text: 'No characters yet: start Library\\PvePanel\\pve.txt in the bot' }));
+    for (const t of tags) {
+      const c = chars[t], run = c.st && c.st.run, o = on(t);
+      const dead = o && c.st && c.st.me && c.st.me.dead;
+      const dot = el('span', { class: 'cdot' + (dead ? ' bad' : o ? (run && run.on ? ' run' : ' ok') : '') ,
+        title: o ? (run && run.on ? 'farming' : 'bot on, paused') : 'bot off' });
+      const ph = !o ? 'offline' : run ? (PHASE_T[run.phase] || run.phase || (run.on ? 'Farming' : 'Paused')) + (run.kills ? ' · ' + run.kills + ' kills' : '') : '…';
+      const al = o && run && run.alert && /\[(Death|Champion|Player|PvP)\]/.test(run.alert) && run.phase !== 'farm'
+        ? el('span', { class: 'cbadge', title: run.alert, text: '!' }) : null;
+      box.append(el('div', { class: 'crow' + (t === cur ? ' on' : ''), onclick: async () => { if (t === cur) return; await saveNow(); await pickChar(t); } },
+        dot, el('div', { class: 'cinfo' }, el('b', { text: charLabel(t) }), el('small', { text: ph })), al));
+    }
   }
   const cf = $('copyFrom'), others = tags.filter(t => t !== cur && chars[t].hasCfg);
   const csig = others.join('|');
   if (cf.dataset.sig !== csig) { cf.dataset.sig = csig; cf.textContent = ''; cf.append(el('option', { value: '', text: others.length ? 'Copy settings from…' : 'no other character' }));
     for (const t of others) cf.append(el('option', { value: t, text: charLabel(t) })); }
 }
-$('charSel').onchange = async e => { await saveNow(); if (e.target.value) await pickChar(e.target.value); };
 async function pickChar(t) {
   cur = t; store.set('char', t); runWant = null; selRule = -1;
   cfg = defaultCfg(); cfgSaved = ''; cfgMod = 0;
   await readState(t);
   try {
     const r = await apiGet('/api/file?name=' + encodeURIComponent(t + '.pve'));
-    if (r.status !== 204) { const txt = await r.text(); cfg = parseCfg(txt); cfgSaved = cfgText(cfg); cfgMod = Number(r.headers.get('X-Mod')) || 0; }
-    else { cfgSaved = ''; scheduleSave(); }               // a new character: its file with the defaults (the bot shows "paused")
+    if (r.status !== 204) { const txt = await r.text(); cfg = parseCfg(txt); cfgSaved = cfgText(cfg); cfgMod = Number(r.headers.get('X-Mod')) || 0; await syncFromPreset(); }
+    else { cfgSaved = ''; await applyDefaults(); scheduleSave(); }   // a new character: the default preset / location, else the plain defaults
   } catch (e) {}
   renderChars(); renderAll(); askSkillInfo();
   if (page === 'map') mapFollow();
@@ -731,6 +908,53 @@ $('copyFrom').onchange = async e => {
     const o = parseCfg(await r.text()); o.run = cfg.run; o.run_id = cfg.run_id; cfg = o; scheduleSave(); renderAll(); toast('Settings of ' + charLabel(t) + ' taken');
   } catch (x) { toast('Not taken: ' + x.message); }
 };
+// ===== the Adrenaline windows: winagent.txt in one window reports them all and runs the clicks =====
+let agent = null, winBusy = 0;
+const SCRIPT_ST = ['no script', 'compiling…', 'script on', 'script paused', 'stopping…'];
+async function pollWindows() {
+  let a = null;
+  try { const r = await apiGet('/api/windows'); if (r.status !== 204) a = await r.json(); } catch (e) {}
+  agent = a;
+  renderWindows();
+}
+async function winCmd(act, hwnd, nick) {
+  try {
+    const r = await fetch('/api/wincmd', { method: 'PUT', headers: HDR, body: Date.now() + '|' + act + '|' + hwnd });
+    if (!r.ok) throw new Error(await r.text());
+    winBusy = Date.now();
+    toast((act === 'start' ? 'Starting pve.txt on ' : 'Stopping the script of ') + nick);
+  } catch (e) { toast('Not sent: ' + e.message); }
+  renderWindows();
+}
+function renderWindows() {
+  const box = $('winList');
+  const busy = Date.now() - winBusy < 4000;
+  const sig = JSON.stringify(agent) + '#' + busy;
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.textContent = '';
+  if (!agent || !agent.windows) {
+    box.append(el('div', { class: 'none', text: 'No agent: run winagent.txt (Library\\PvePanel) in any one window — every window shows up here with start / stop' }));
+    return;
+  }
+  const wins = agent.windows.filter(w => w.status === 2);
+  if (!wins.length) { box.append(el('div', { class: 'none', text: 'No window has a character in game' })); return; }
+  for (const w of wins) {
+    const nick = w.nick || 'window ' + w.hwnd;
+    const pve = (w.path || '').toLowerCase() === 'pve.txt';
+    const run = w.script === 1 || w.script === 2 || w.script === 3;
+    const sub = run ? (pve ? 'pve.txt on' : (w.path || 'a script') + ' on') : SCRIPT_ST[w.script] || 'no script';
+    let act = null;
+    if (busy) act = el('span', { class: 'spin', style: 'width:12px;height:12px;border-width:2px;margin-right:4px' });
+    else if (!run) act = el('button', { class: 'wact go', text: '▶ pve', title: 'Start pve.txt in this window', onclick: () => winCmd('start', w.hwnd, nick) });
+    else if (pve) act = el('button', { class: 'wact halt', text: '⏹', title: 'Stop pve.txt in this window (the agent window stops the agent)', onclick: () => { if (confirm('Stop pve.txt on ' + nick + '?')) winCmd('stop', w.hwnd, nick); } });
+    else act = el('button', { class: 'wact go', text: '▶ pve', title: 'This window runs ' + (w.path || 'a script') + ' — replace it with pve.txt', onclick: () => { if (confirm(nick + ' runs ' + (w.path || 'a script') + '. Replace it with pve.txt?')) winCmd('start', w.hwnd, nick); } });
+    box.append(el('div', { class: 'crow', style: 'cursor:default' },
+      el('span', { class: 'cdot' + (run ? (pve ? ' run' : ' ok') : ''), title: sub }),
+      el('div', { class: 'cinfo' }, el('b', { text: nick + (w.hwnd === agent.agent ? ' ✦' : '') , title: w.hwnd === agent.agent ? 'the agent runs in this window' : '' }), el('small', { text: sub })),
+      act));
+  }
+}
 async function pollState() {
   if (!cur) return;
   const changed = await readState(cur);
@@ -741,6 +965,8 @@ async function pollState() {
     if (page === 'mobs') renderMobs(true);
     if (page === 'log') renderLog();
     if (page === 'map') renderMapSide();
+    if (page === 'tools') renderTools();
+    if (page === 'farmtype') renderRoomsLive();
   }
 }
 // the settings changed outside (another window): taken when nothing waits to be saved here
@@ -783,11 +1009,14 @@ function bar(id, v) { $(id).style.width = Math.max(0, Math.min(100, num(v, 0))) 
 function fmtTime(s) { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? h + 'h ' + String(m).padStart(2, '0') + 'm' : m + 'm ' + String(s % 60).padStart(2, '0') + 's'; }
 function renderTop() {
   const s = ST(), c = C(), on = live();
+  const label = charLabel(cur);
+  $('charName').textContent = label || 'no character';
+  $('charAva').textContent = (label || '?').slice(0, 1).toUpperCase();
   const b = $('botPill'); b.textContent = '';
-  if (!cur) { b.className = 'pill warn'; b.append(el('span', { class: 'dot' }), 'start pve.txt in the bot'); }
-  else if (!c || !c.st) { b.className = 'pill warn'; b.append(el('span', { class: 'dot' }), 'no bot yet'); }
-  else if (on) { b.className = 'pill ok'; b.append(el('span', { class: 'dot' }), 'bot on'); }
-  else { const a = Math.round((Date.now() - c.stMod) / 1000); b.className = 'pill bad'; b.append(el('span', { class: 'dot' }), 'bot silent ' + (a < 120 ? a + ' s' : Math.round(a / 60) + ' min')); }
+  if (!cur) { b.className = 'pill mini warn'; b.append(el('span', { class: 'dot' }), 'start pve.txt in the bot'); }
+  else if (!c || !c.st) { b.className = 'pill mini warn'; b.append(el('span', { class: 'dot' }), 'no bot yet'); }
+  else if (on) { b.className = 'pill mini ok'; b.append(el('span', { class: 'dot' }), 'bot on'); }
+  else { const a = Math.round((Date.now() - c.stMod) / 1000); b.className = 'pill mini bad'; b.append(el('span', { class: 'dot' }), 'bot silent ' + (a < 120 ? a + ' s' : Math.round(a / 60) + ' min')); }
   const run = s && s.run, ph = !s ? '' : !on ? 'off' : run.phase || (run.on ? 'farm' : 'paused');
   const P = $('phase'); P.className = 'phase ' + ph; P.textContent = { farm: 'Farming', paused: 'Paused', rebuff: 'Rebuff', dead: 'Dead', afk: 'AFK', return: 'Going back', off: 'Bot off' }[ph] || ph || '—';
   $('what').textContent = s ? (run.what || '') : 'Start Library\\PvePanel\\pve.txt on the character in the bot';
@@ -808,6 +1037,8 @@ function renderTop() {
   $('nRules').textContent = cfg.rules.length || '';
   $('nMobs').textContent = cfg.mobs.filter(m => m.prio !== 3).length || '';
   $('nHuman').textContent = num(cfg.human, 0) ? 'on' : '';
+  $('nFarm').textContent = cfg.farm === 'pack' ? 'AoE' : cfg.farm === 'rooms' ? 'rooms' : '';
+  $('nBp').textContent = (s && s.bypasses && s.bypasses.length) || '';
 }
 $('go').onclick = async () => {
   if (!cur) return;
@@ -815,6 +1046,19 @@ $('go').onclick = async () => {
   if (!running) {
     if (!live()) { toast('The bot is not running pve.txt on ' + charLabel(cur)); return; }
     if (!cfg.rules.some(r => r.on) && !num(cfg.auto_attack, 1)) toast('No fight rule is on and auto attack is off - it will only run around');
+    // a zone drawn on the Map screen but never saved: it saves and binds itself - Start just works
+    try {
+      const n2 = nav();
+      if (n2 && n2.dirty() && n2.zoneSaveFor && (!n2.name() || n2.name() === 'zone_' + cur) &&
+          (!cfg.grid || cfg.grid.toLowerCase() === ('zone_' + cur + '.navgrid').toLowerCase())) {
+        const nm = await n2.zoneSaveFor(cur);
+        if (nm) {
+          cfg.grid = nm; cfg.grid_ver = String(Date.now()); cfg.geo = 1; cfg.roam = 1;
+          if (mapKWay.grid === nm && mapKWay.way) await setMapWay(mapKWay.way);   // the re-saved zone keeps its way
+          toast('The drawn zone saved as ' + nm + ' — he farms it');
+        }
+      }
+    } catch (e) {}
     cfg.run = '1'; cfg.run_id = String(Date.now()); runWant = { on: true, at: Date.now() };
   } else { cfg.run = '0'; runWant = { on: false, at: Date.now() }; }
   await saveNow(); renderTop();
@@ -830,14 +1074,17 @@ function showPage(p) {
 document.querySelectorAll('#side .nav').forEach(b => b.onclick = () => showPage(b.dataset.page));
 function renderPage() {
   if (page === 'fight') renderRules();
+  else if (page === 'farmtype') renderFarmType();
   else if (page === 'mobs') { bindAll($('pgMobs')); renderMobs(); }
   else if (page === 'map') { mapInit(); bindAll($('pgMap')); renderMapSide(); }
   else if (page === 'buffs') renderBuffs();
   else if (page === 'human') renderHuman();
   else if (page === 'alerts') renderAlerts();
+  else if (page === 'presets') renderPresets();
+  else if (page === 'tools') renderTools();
   else if (page === 'log') renderLog();
 }
-function renderAll() { renderTop(); renderSave(); renderPage(); }
+function renderAll() { renderTop(); renderSave(); renderPresetBar(); renderPage(); }
 // inputs with data-k bound to the settings key
 function bindAll(root) {
   root.querySelectorAll('[data-k]').forEach(i => {
@@ -1030,32 +1277,63 @@ function moveRule(i, d) {
 function bindFightOpts() {
   const a = $('optAuto'); a.checked = !!num(cfg.auto_attack, 1); a.onchange = () => { cfg.auto_attack = a.checked ? 1 : 0; scheduleSave(); };
   const sp = $('optSpam'); if (document.activeElement !== sp) sp.value = cfg.spam_ms; sp.onchange = () => { cfg.spam_ms = Math.max(30, Math.min(1000, num(sp.value, 100))); sp.value = cfg.spam_ms; scheduleSave(); };
-  renderFarmBar();
+  $('fightFarmNote').textContent = farmLabel();
 }
-// ===== the farm type (By priorities / AoE packs) and the pull skill picker =====
-function renderFarmBar() {
-  const mode = cfg.farm === 'pack' ? 'pack' : 'solo';
-  document.querySelectorAll('#farmMode button').forEach(b => b.classList.toggle('on', b.dataset.m === mode));
-  $('pullFields').style.display = mode === 'pack' ? 'contents' : 'none';
-  if (mode !== 'pack') return;
-  const id = Math.round(num(cfg.pull_skill, 0)), inf = skillInfo.get(id), u = iconUrl(id);
-  const ic = $('pullIco');
-  if (u) { ic.style.backgroundImage = u; ic.textContent = ''; } else { ic.style.backgroundImage = ''; ic.textContent = 'S'; }
-  ic.title = id > 0 ? 'the AoE taunt cast round me with NO target (skill ' + id + ')' : 'pick the taunt skill';
-  const pn = $('pullName'); if (document.activeElement !== pn) pn.value = id > 0 ? ((inf && inf.name) || 'Skill ' + id) + ' · ' + id : '';
-  if (id > 0) askSkillInfo([id]);
+// ===== the Farm type page: solo / AoE packs / rooms, each with its own block =====
+const farmLabel = () => cfg.farm === 'pack' ? 'AoE packs' : cfg.farm === 'rooms' ? 'Rooms' : 'By priorities';
+function renderFarmType() {
+  bindAll($('pgFarm'));
+  const mode = ['pack', 'rooms'].includes(cfg.farm) ? cfg.farm : 'solo';
+  document.querySelectorAll('.fmode').forEach(c => c.classList.toggle('on', c.dataset.m === mode));
+  // only the chosen mode's blocks exist on the screen (rooms also shows the pack block: PACK rooms use it)
+  $('fcSolo').hidden = mode !== 'solo';
+  $('fcPack').hidden = mode === 'solo';
+  $('fcRooms').hidden = mode !== 'rooms';
+  document.querySelectorAll('#roomOrder button').forEach(b => b.classList.toggle('on', b.dataset.o === (cfg.room_order === 'turn' ? 'turn' : 'auto')));
+  skillPickShow('pull', 'pull_skill', 'the AoE taunt cast round me with NO target', 'pick the taunt skill');
+  skillPickShow('mass', 'pull_mass', 'the extra mass aggro cast during the gather', 'off — pick a skill to grab a few piles in one cast');
+  $('massRow').hidden = !num(cfg.pull_mass, 0);
   const pm = $('pullMove'); pm.checked = !!num(cfg.pull_move, 0); pm.onchange = () => { cfg.pull_move = pm.checked ? 1 : 0; scheduleSave(); };
-  for (const [eid, k, lo, hi] of [['pullRange', 'pull_range', 100, 2000], ['pullSize', 'pull_size', 1, 99], ['pullSwap', 'pull_swap', 300, 10000]]) {
+  const sp = $('pullSmart'); sp.checked = num(cfg.pull_smart, 1) !== 0; sp.onchange = () => { cfg.pull_smart = sp.checked ? 1 : 0; scheduleSave(); };
+  for (const [eid, k, lo, hi] of [['pullRange', 'pull_range', 100, 2000], ['pullSize', 'pull_size', 1, 99], ['pullSwap', 'pull_swap', 300, 10000],
+    ['pullRestart', 'pull_restart', 0, 99], ['massR', 'pull_mass_r', 100, 2000], ['massMin', 'pull_mass_min', 2, 99]]) {
     const i = $(eid); if (document.activeElement !== i) i.value = num(cfg[k], DEF[k]);
     i.onchange = () => { cfg[k] = Math.max(lo, Math.min(hi, num(i.value, DEF[k]))); i.value = cfg[k]; scheduleSave(); };
   }
+  renderRoomsLive();
 }
-document.querySelectorAll('#farmMode button').forEach(b => b.onclick = () => {
-  cfg.farm = b.dataset.m; scheduleSave(); renderFarmBar();
+// the live rooms off the bot (name, free mobs, ▶ = the current one)
+function renderRoomsLive() {
+  const s = ST(), list = (s && s.rooms) || [], tb = $('roomsBody');
+  const sig = JSON.stringify(list);
+  if (tb.dataset.sig === sig) return;
+  tb.dataset.sig = sig;
+  tb.textContent = '';
+  $('roomsEmpty').hidden = list.length > 0;
+  for (const r of list)
+    tb.append(el('tr', r.cur ? { style: 'background:#15263b' } : null,
+      el('td', null, el('b', { text: (r.cur ? '▶ ' : '') + r.name })),
+      el('td', { class: 'mono', text: r.free }),
+      el('td', { class: 'muted', text: r.min }),
+      el('td', { class: 'muted', text: (r.mode || '').toLowerCase() + (r.prio > 1 ? ' · p' + r.prio : '') })));
+}
+document.querySelectorAll('.fmode').forEach(c => c.onclick = () => {
+  cfg.farm = c.dataset.m; scheduleSave(); renderFarmType(); renderTop();
   if (cfg.farm === 'pack' && !num(cfg.pull_skill, 0)) toast('Pick the taunt skill the pack is gathered with');
+  if (cfg.farm === 'rooms') { const s = ST(); if (!(s && s.rooms && s.rooms.length)) toast('Draw the rooms in the map editor (tool Room) and Save'); }
 });
-function pullPickFill() {
-  const box = $('pullPick').querySelector('.list'), q = $('pullName').value.trim().toLowerCase(), byId = /^\d+$/.test(q) ? +q : 0, s = ST(), out = [];
+document.querySelectorAll('#roomOrder button').forEach(b => b.onclick = () => { cfg.room_order = b.dataset.o; scheduleSave(); renderFarmType(); });
+// a skill picker bound to cfg[key]: the icon + name line (shown by renderFarmType) and the dropdown
+function skillPickShow(pre, key, titleOn, titleOff) {
+  const id = Math.round(num(cfg[key], 0)), inf = skillInfo.get(id), u = iconUrl(id);
+  const ic = $(pre + 'Ico');
+  if (u) { ic.style.backgroundImage = u; ic.textContent = ''; } else { ic.style.backgroundImage = ''; ic.textContent = 'S'; }
+  ic.title = id > 0 ? titleOn + ' (skill ' + id + ')' : titleOff;
+  const pn = $(pre + 'Name'); if (document.activeElement !== pn) pn.value = id > 0 ? ((inf && inf.name) || 'Skill ' + id) + ' · ' + id : '';
+  if (id > 0) askSkillInfo([id]);
+}
+function skillPickFill(pre, key) {
+  const box = $(pre + 'Pick').querySelector('.list'), q = $(pre + 'Name').value.trim().toLowerCase(), byId = /^\d+$/.test(q) ? +q : 0, s = ST(), out = [];
   for (const k of (s && s.skills) || []) {
     if (k[3]) continue;
     const inf = skillInfo.get(k[0]), n = k[1] || (inf && inf.name) || ('Skill ' + k[0]);
@@ -1067,18 +1345,23 @@ function pullPickFill() {
   if (!out.length) { box.append(el('div', { class: 'none', text: 'The skills come from the bot: start pve.txt on the character (or type a skill ID)' })); return; }
   for (const it of out.slice(0, 100)) {
     const ic = el('span', { class: 'ico' }); if (it.icon) ic.style.backgroundImage = it.icon; else ic.textContent = 'S';
-    box.append(el('div', { class: 'it', onmousedown: e => { e.preventDefault(); cfg.pull_skill = it.id; $('pullPick').classList.remove('open'); scheduleSave(); renderFarmBar(); } }, ic, el('b', { text: it.name }), el('span', { text: it.sub })));
+    box.append(el('div', { class: 'it', onmousedown: e => { e.preventDefault(); cfg[key] = it.id; $(pre + 'Pick').classList.remove('open'); scheduleSave(); renderFarmType(); } }, ic, el('b', { text: it.name }), el('span', { text: it.sub })));
   }
 }
-$('pullName').onfocus = () => { $('pullName').select(); $('pullPick').classList.add('open'); pullPickFill(); };
-$('pullName').oninput = () => { $('pullPick').classList.add('open'); pullPickFill(); };
-$('pullName').onblur = () => setTimeout(() => { $('pullPick').classList.remove('open'); renderFarmBar(); }, 120);
-$('pullName').onkeydown = e => {
-  if (e.key !== 'Enter') return;
-  const q = $('pullName').value.trim();
-  if (/^\d+$/.test(q)) { cfg.pull_skill = +q; scheduleSave(); }
-  $('pullPick').classList.remove('open'); $('pullName').blur(); renderFarmBar();
-};
+function skillPickBind(pre, key) {
+  const pn = $(pre + 'Name'), pk = $(pre + 'Pick');
+  pn.onfocus = () => { pn.select(); pk.classList.add('open'); skillPickFill(pre, key); };
+  pn.oninput = () => { pk.classList.add('open'); skillPickFill(pre, key); };
+  pn.onblur = () => setTimeout(() => { pk.classList.remove('open'); renderFarmType(); }, 120);
+  pn.onkeydown = e => {
+    if (e.key !== 'Enter') return;
+    const q = pn.value.trim();
+    if (/^\d+$/.test(q)) { cfg[key] = +q; scheduleSave(); }
+    pk.classList.remove('open'); pn.blur(); renderFarmType();
+  };
+}
+skillPickBind('pull', 'pull_skill');
+skillPickBind('mass', 'pull_mass');
 // the editor of the selected rule (as the lower half of the bot's Fight settings)
 function renderEditor() {
   const ed = $('editor'), r = cfg.rules[selRule];
@@ -1190,7 +1473,7 @@ function setMobPrio(id, p, name) {
 }
 
 // ===================== MAP =====================
-let mapReady = false, maps = { own: [], lib: [], zones: [] }, mapsAt = 0;
+let mapReady = false, maps = { own: [], lib: [], zones: [] }, mapsAt = 0, geoShown = '';
 function mapInit() {
   if (mapReady) return; mapReady = true;
   $('mapFrame').src = '/nav.html';
@@ -1201,8 +1484,25 @@ window.addEventListener('message', e => {
   if (e.origin !== location.origin || !e.data) return;
   const d = e.data;
   if (d.ev === 'ready') { mapFollow(); mapAutoOpen(); renderMapSide(); }
-  if (d.ev === 'saved') { loadMaps(true); if (d.name && d.name.toLowerCase() === (cfg.grid || '').toLowerCase()) { cfg.grid_ver = String(Date.now()); scheduleSave(); toast('Saved - the bot loads the new ' + d.name); }
-    else if (!cfg.grid && confirm('Farm ' + charLabel(cur) + ' on ' + d.name + '?')) useMap(d.name); }
+  if (d.ev === 'saved') { loadMaps(true); if (d.name && d.name.toLowerCase() === (cfg.grid || '').toLowerCase()) { cfg.grid_ver = String(Date.now()); scheduleSave(); toast('Saved - the bot loads the new ' + d.name);
+      // an editor opened BEFORE the way was picked saves the map without its K way line: check and put it back
+      (async () => {
+        const had = mapKWay.grid === cfg.grid ? mapKWay.way : '';
+        await readMapWay();
+        if (had && !mapKWay.way) await setMapWay(had);
+        renderWaySel();
+      })(); }
+    else if (!cfg.grid && d.name && !/^(geo_|zone_)/i.test(d.name) && confirm('Farm ' + charLabel(cur) + ' on ' + d.name + '?')) useMap(d.name); }
+  if (d.ev === 'zonedone' && d.name) {
+    const keepWay = mapKWay.grid === d.name && mapKWay.way ? mapKWay.way : '';
+    cfg.grid = d.name;
+    cfg.grid_ver = String(Date.now());
+    cfg.geo = 1;
+    cfg.roam = 1;                 // "no target" walks him to the zone's anchor (and along the corridor to it)
+    scheduleSave(); renderMapSide(); renderTop();
+    toast(charLabel(cur) + ' farms the zone ' + d.name + ' with the geodata movement');
+    if (keepWay) setMapWay(keepWay);   // the editor re-saved the zone from scratch: its named way goes back in
+  }
   if (d.ev === 'opened') renderMapSide();
 });
 async function loadMaps(force) {
@@ -1246,58 +1546,208 @@ function renderMapBar() {
     bar.append(el('button', { class: 'ghost', text: 'Show the active map', onclick: () => editMap(g) }));
   }
 }
-function useMap(name) { cfg.grid = name; cfg.grid_ver = String(Date.now()); scheduleSave(); renderMapSide(); renderTop(); toast(name ? charLabel(cur) + ' farms on ' + name : 'No map: farming in a circle round the start'); }
+function useMap(name) {
+  if (/^geo_/i.test(name || '')) { toast('That is the bot\'s own geodata window, not a map — draw an Area and pick that'); return; }
+  cfg.grid = name; cfg.grid_ver = String(Date.now()); scheduleSave(); renderMapSide(); renderTop(); toast(name ? charLabel(cur) + ' farms on ' + name : 'No map: farming in a circle round the start');
+}
 const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const ago = ms => { const s = (Date.now() - ms) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
-// the extra hops of the way back (hop= lines): NPC, its point, its bypass per row
+// ===== named ways (ways.pve): teleport + gatekeeper + hops under one name, picked PER MAP =====
+// the fields on the Map page edit this draft (filled from the picked way / the map's own K lines);
+// Save as… writes it into ways.pve - the character stores no way of its own any more
+let waysCache = null, mapKWay = { grid: null, way: null, own: [] };
+let wayDraft = { tp: '', gk: '', gkpt: '', hops: [], resume: 1 };
+function wayFromLines(lines) {
+  const d = { tp: '', gk: '', gkpt: '', hops: [], resume: 1 };
+  for (const ln of lines || []) {
+    const p = ln.indexOf('=');
+    if (p < 1) continue;
+    const k = ln.slice(0, p), v = ln.slice(p + 1);
+    if (k === 'teleport') d.tp = v;
+    else if (k === 'gk') { const f = v.split(/\s+/); d.gk = f[0] || ''; d.gkpt = f.slice(1).join(' '); }
+    else if (k === 'hop') { const f = v.split('|'); d.hops.push({ npc: num(f[0], 0), point: (f[1] || '').trim(), bp: (f[2] || '').trim() }); }
+    else if (k === 'resume') d.resume = v === '0' ? 0 : 1;
+  }
+  return d;
+}
+function wayDraftReload() {
+  const w = mapKWay.way && waysCache ? waysCache.find(x => x.name === mapKWay.way) : null;
+  wayDraft = wayFromLines(w ? w.lines : mapKWay.own);
+  renderWayFields();
+}
+function renderWayFields() {
+  const tp = $('wayTp'), gk = $('wayGk'), gp = $('wayGkPt'), rs = $('wayResume');
+  if (!tp) return;
+  if (document.activeElement !== tp) tp.value = wayDraft.tp;
+  if (document.activeElement !== gk) gk.value = wayDraft.gk;
+  if (document.activeElement !== gp) gp.value = wayDraft.gkpt;
+  rs.checked = !!wayDraft.resume;
+  tp.onchange = () => wayDraft.tp = tp.value.trim();
+  gk.onchange = () => wayDraft.gk = gk.value.trim();
+  gp.onchange = () => wayDraft.gkpt = gp.value.trim();
+  rs.onchange = () => wayDraft.resume = rs.checked ? 1 : 0;
+  renderHops();
+}
+async function loadWays(force) {
+  if (waysCache && !force) return waysCache;
+  waysCache = [];
+  try {
+    const r = await apiGet('/api/file?name=ways.pve');
+    if (r.status !== 204) {
+      let curW = null;
+      for (const ln of (await r.text()).split(/\r?\n/)) {
+        const s = ln.trim();
+        if (!s || s[0] === '#') continue;
+        const p = s.indexOf('=');
+        if (p < 1) continue;
+        const k = s.slice(0, p).trim().toLowerCase(), v = s.slice(p + 1).trim();
+        if (k === 'way') { curW = { name: v, lines: [] }; waysCache.push(curW); }
+        else if (curW) curW.lines.push(k + '=' + v);
+      }
+    }
+  } catch (e) {}
+  return waysCache;
+}
+async function mapTextOf(name) { const r = await apiGet('/api/map?src=own&name=' + encodeURIComponent(name)); return r.status === 204 ? null : await r.text(); }
+async function readMapWay() {
+  mapKWay = { grid: cfg.grid, way: '', own: [] };
+  if (!cfg.grid) return;
+  try {
+    const t = await mapTextOf(cfg.grid);
+    if (t) {
+      const m = t.match(/^K way (.+)$/m);
+      if (m) mapKWay.way = m[1].trim();
+      for (const mm of t.matchAll(/^K (teleport|gk|hop|hop_resume) (.+)$/gm))
+        mapKWay.own.push((mm[1] === 'hop_resume' ? 'resume' : mm[1]) + '=' + mm[2].trim());
+    }
+  } catch (e) {}
+}
+async function setMapWay(name) {
+  if (!cfg.grid) { toast('Pick a map first — the way is written into it'); return; }
+  try {
+    let t = await mapTextOf(cfg.grid);
+    if (t == null) { toast('No map file'); return; }
+    t = t.split(/\r?\n/).filter(l => !/^K way /.test(l)).join('\r\n');
+    if (name) t = t.replace(/^(V .*)$/m, '$1\r\nK way ' + name);
+    const r = await fetch('/api/map?name=' + encodeURIComponent(cfg.grid), { method: 'PUT', headers: HDR, body: t });
+    if (!r.ok) throw new Error(await r.text());
+    mapKWay.grid = cfg.grid;
+    mapKWay.way = name;
+    cfg.grid_ver = String(Date.now());
+    scheduleSave();
+    toast(name ? cfg.grid + ' gets there by «' + name + '»' : cfg.grid + ' uses its own / the character\'s way');
+  } catch (e) { toast('Not set: ' + e.message); }
+}
+async function saveWayAs() {
+  const name = (prompt('Save the way (the teleport, gatekeeper and hops below) as:', mapKWay.way || '') || '').trim().replace(/[|]/g, ' ');
+  if (!name) return;
+  const lines = ['way=' + name, 'teleport=' + clean(wayDraft.tp)];
+  if (num(wayDraft.gk, 0) > 0) lines.push('gk=' + Math.round(num(wayDraft.gk, 0)) + ' ' + clean(wayDraft.gkpt));
+  for (const h of wayDraft.hops) lines.push('hop=' + Math.round(num(h.npc, 0)) + '|' + clean(h.point) + '|' + clean(h.bp));
+  lines.push('resume=' + (wayDraft.resume ? 1 : 0));
+  await loadWays();
+  const txt = ['# named ways: a map picks one with "K way <name>" (how to get to the location)']
+    .concat(waysCache.filter(w => w.name.toLowerCase() !== name.toLowerCase()).flatMap(w => ['way=' + w.name, ...w.lines]), lines)
+    .join('\r\n') + '\r\n';
+  try {
+    const r = await fetch('/api/file?name=ways.pve', { method: 'PUT', headers: HDR, body: txt });
+    if (!r.ok) throw new Error(await r.text());
+    await loadWays(true);
+    if (cfg.grid) await setMapWay(name);
+    $('wayBox').classList.remove('show');
+    renderWaySel();
+  } catch (e) { toast('Not saved: ' + e.message); }
+}
+async function renderWaySel() {
+  const sel = $('waySel');
+  if (!sel) return;
+  await loadWays();
+  if (mapKWay.grid !== cfg.grid || mapKWay.way === null) await readMapWay();
+  const sig = JSON.stringify([cfg.grid, mapKWay.way, waysCache.map(w => w.name)]);
+  if (sel.dataset.sig === sig || document.activeElement === sel) { $('waySave').onclick = saveWayAs; return; }
+  sel.dataset.sig = sig;
+  sel.textContent = '';
+  sel.append(el('option', { value: '', text: cfg.grid ? '— the map\'s own / the character\'s fields —' : '— no map picked —' }));
+  for (const w of waysCache) sel.append(el('option', { value: w.name, text: w.name }));
+  if (mapKWay.way && !waysCache.some(w => w.name === mapKWay.way)) sel.append(el('option', { value: mapKWay.way, text: mapKWay.way + ' (missing!)' }));
+  sel.value = mapKWay.way || '';
+  sel.onchange = async () => { await setMapWay(sel.value); wayDraftReload(); };
+  $('waySave').onclick = saveWayAs;
+  $('wayEdit').onclick = () => {
+    wayDraftReload();
+    $('wayBoxName').textContent = mapKWay.way || (cfg.grid ? 'the map\'s own (unnamed)' : 'new');
+    $('wayBox').classList.add('show');
+  };
+  wayDraftReload();
+}
+$('wayClose').onclick = () => $('wayBox').classList.remove('show');
+$('wayBox').addEventListener('mousedown', e => { if (e.target.id === 'wayBox') $('wayBox').classList.remove('show'); });
+window.addEventListener('keydown', e => { if (e.key === 'Escape') $('wayBox').classList.remove('show'); });
+// the hops of the way draft: NPC, its point, its bypass per row (saved with «Save as…»)
 function renderHops() {
   const box = $('hopList');
   if (document.activeElement && box.contains(document.activeElement)) return;   // typing in a row
   box.textContent = '';
-  cfg.hops.forEach((h, i) => {
+  wayDraft.hops.forEach((h, i) => {
     const npc = el('input', { type: 'number', style: 'width:92px', title: 'the NPC of hop ' + (i + 2) + ' (0 = no NPC: the bypass goes straight to the server)' }); npc.value = h.npc;
-    npc.onchange = () => { h.npc = Math.max(0, Math.round(num(npc.value, 0))); scheduleSave(); };
+    npc.onchange = () => h.npc = Math.max(0, Math.round(num(npc.value, 0)));
     const pt = el('input', { placeholder: 'x y z (empty = here)', style: 'width:140px', title: 'walk here first; empty = the NPC must already be in sight' }); pt.value = h.point;
-    pt.onchange = () => { h.point = pt.value.trim(); scheduleSave(); };
-    const bp = el('input', { placeholder: 'bypass (empty = just the walk)', style: 'flex:1; min-width:120px', title: 'sent in that NPC\'s dialog (catch it with the sniffer); empty = this hop only walks' }); bp.value = h.bp;
-    bp.onchange = () => { h.bp = bp.value.trim(); scheduleSave(); };
+    pt.onchange = () => h.point = pt.value.trim();
+    const bp = el('input', { placeholder: 'bypass (empty = just the walk)', style: 'flex:1; min-width:120px', title: 'sent in that NPC\'s dialog (the Tools page catches them); empty = this hop only walks' }); bp.value = h.bp;
+    bp.onchange = () => h.bp = bp.value.trim();
     box.append(el('div', { class: 'row', style: 'margin-top:6px' }, el('span', { class: 'muted', text: 'then' }), npc, pt, bp,
-      el('button', { class: 'icon ghost danger', text: '✕', title: 'Remove this hop', onclick: () => { cfg.hops.splice(i, 1); scheduleSave(); renderHops(); } })));
+      el('button', { class: 'icon ghost danger', text: '✕', title: 'Remove this hop', onclick: () => { wayDraft.hops.splice(i, 1); renderHops(); } })));
   });
 }
 $('hopAdd').onclick = () => {
-  if (cfg.hops.length >= 15) { toast('Up to 15 extra hops'); return; }
-  cfg.hops.push({ npc: 0, point: '', bp: '' }); scheduleSave(); renderHops();
+  if (wayDraft.hops.length >= 15) { toast('Up to 15 hops'); return; }
+  wayDraft.hops.push({ npc: 0, point: '', bp: '' });
+  renderHops();
 };
 function renderMapSide() {
   if (page !== 'map') return;
   loadMaps();
   renderHops();
+  renderWaySel();
+  const ownMaps = maps.own.filter(m => !/^geo_/i.test(m.name));   // the geo windows are the panel's own files
   const sel = $('gridSel'); sel.textContent = '';
-  sel.append(el('option', { value: '', text: '— no map: a circle round the start —' }));
-  for (const m of maps.own) sel.append(el('option', { value: m.name, text: m.name }));
-  if (cfg.grid && !maps.own.some(m => m.name.toLowerCase() === cfg.grid.toLowerCase())) sel.append(el('option', { value: cfg.grid, text: cfg.grid + ' (missing!)' }));
+  sel.append(el('option', { value: '', text: num(cfg.geo, 0) ? '— no map: geodata movement —' : '— no map: a circle round the start —' }));
+  for (const m of ownMaps) sel.append(el('option', { value: m.name, text: m.name }));
+  if (cfg.grid && !ownMaps.some(m => m.name.toLowerCase() === cfg.grid.toLowerCase())) sel.append(el('option', { value: cfg.grid, text: cfg.grid + ' (missing!)' }));
   sel.value = cfg.grid; sel.onchange = () => useMap(sel.value);
   const s = ST(), mp = s && s.map, st = $('mapStat');
   st.className = 'mapstat';
   if (!live()) { st.textContent = 'The bot is off: the map loads when pve.txt runs'; }
+  else if (num(cfg.geo, 0)) { st.textContent = (mp && mp.msg) || 'waiting for the geodata window…'; if (mp && mp.ok) st.classList.add('ok'); }
   else if (mp && (mp.file || '').toLowerCase() === (cfg.grid || '').toLowerCase() && mp.ver === cfg.grid_ver) { st.textContent = mp.msg || '—'; st.classList.add(mp.ok || !cfg.grid ? 'ok' : 'bad'); }
   else st.textContent = 'The bot is loading ' + (cfg.grid || 'no map') + '…';
-  // the way back: the teleport (own / the map's), the rails, the death setting
-  const ws = $('wayStat'), mtp = mp && mp.teleport || '', tp = cfg.teleport || mtp, rails = mp ? mp.rails || 0 : 0;
-  ws.className = 'mapstat ' + (cfg.death === 'return' ? (tp && (!mp || rails) ? 'ok' : 'bad') : '');
-  ws.textContent = (tp ? 'teleport ' + (cfg.teleport ? 'set here' : 'of the map') : 'no teleport') + ' · ' +
-    (!mp ? 'rails: the bot tells' : rails ? rails + ' rail' + (rails === 1 ? '' : 's') + ' on the map' : 'no rail: draw one (Rail) from the landing point to the spot, Save') +
+  // the way: what the bot actually resolved for this map (its K lines / the named way)
+  const ws = $('wayStat'), mtp = mp && mp.teleport || '', rails = mp ? mp.rails || 0 : 0;
+  ws.className = 'mapstat ' + (cfg.death === 'return' ? (mtp ? 'ok' : 'bad') : '');
+  ws.textContent = (!live() ? 'the bot tells when it runs' : (mtp ? 'the bot knows the way (teleport set)' : 'the bot has NO teleport: pick / save a way above')) + ' · ' +
+    (!mp ? '' : (rails ? rails + ' rail' + (rails === 1 ? '' : 's') + ' on the map' : 'no rail (the geodata walks the last leg)')) +
     ' · ' + (cfg.death === 'return' ? 'on a death: back to the spot' : 'on a death: ' + (cfg.death === 'pause' ? 'pause' : 'wait') + ' (Alerts & misc)');
   $('gridEdit').disabled = !cfg.grid;
+  // the geo view: the window the bot walks by, opened on a click and refreshed in place as it moves
+  const gv = $('geoView');
+  gv.hidden = !num(cfg.geo, 0);
+  gv.onclick = () => { const n2 = nav(); if (!n2 || !cur) { toast('The editor is loading…'); return; } geoShown = ''; n2.open('geo_' + cur + '.navgrid', 'own'); };
+  if (num(cfg.geo, 0) && cur) {
+    const gf = 'geo_' + cur + '.navgrid', n2 = nav();
+    const gm = maps.own.find(m => m.name.toLowerCase() === gf.toLowerCase());
+    if (n2 && gm && n2.src() === 'own' && (n2.name() + '.navgrid').toLowerCase() === gf.toLowerCase() && geoShown !== cur + '|' + gm.mod) {
+      geoShown = cur + '|' + gm.mod;
+      n2.open(gf, 'own', true);
+    }
+  }
   const rw = String(cfg.roam_wait || '3000 5000').split(/\s+/).map(Number);
   const a = $('roamMin'), b = $('roamMax');
   if (document.activeElement !== a) a.value = Math.round((rw[0] || 0) / 1000); if (document.activeElement !== b) b.value = Math.round((rw[1] || rw[0] || 0) / 1000);
   a.onchange = b.onchange = () => { const x = Math.max(0, num(a.value, 3)), y = Math.max(x, num(b.value, 5)); cfg.roam_wait = Math.round(x * 1000) + ' ' + Math.round(y * 1000); scheduleSave(); };
   const box = $('mapList'); box.textContent = '';
   const n = nav(), onScreen = n ? n.name() + '.navgrid' : '';
-  if (!maps.own.length) box.append(el('div', { class: 'empty', text: 'No maps yet: «+ New» and paint one (or «Paint my run»), or «Open…» an old map of Library\\Nav and save it here' }));
-  for (const m of maps.own) {
+  if (!ownMaps.length) box.append(el('div', { class: 'empty', text: 'No maps yet: «+ New» and paint one (or «Paint my run»), or «Open…» an old map of Library\\Nav and save it here' }));
+  for (const m of ownMaps) {
     const use = m.name.toLowerCase() === (cfg.grid || '').toLowerCase();
     box.append(el('div', { class: 'mrow' + (use ? ' use' : '') },
       el('b', { text: m.name + (n && n.src() === 'own' && onScreen === m.name ? '  ✎' : '') }), el('small', { text: kb(m.size) + ' · saved ' + ago(m.mod) + (use ? ' · this character' : '') }),
@@ -1513,13 +1963,259 @@ function renderHuman() {
 }
 
 // ===================== ALERTS =====================
+// the global never-alert list: friends.pve (one nick per line), shared by every character
+let friends = null;                                      // null = not read yet
+async function loadFriends(force) {
+  if (friends && !force) return friends;
+  friends = [];
+  try {
+    const r = await apiGet('/api/file?name=friends.pve');
+    if (r.status !== 204) friends = (await r.text()).split(/\r?\n/).map(x => x.trim()).filter(x => x && x[0] !== '#');
+  } catch (e) {}
+  return friends;
+}
+async function saveFriends() {
+  try {
+    const r = await fetch('/api/file?name=friends.pve', { method: 'PUT', headers: HDR, body: friends.join('\r\n') + '\r\n' });
+    if (!r.ok) throw new Error(await r.text());
+  } catch (e) { toast('Not saved: ' + e.message); }
+  renderFriendList(); renderFriendBox();
+}
+function friendToggle(n) {
+  const i = friends.findIndex(x => x.toLowerCase() === n.toLowerCase());
+  if (i >= 0) friends.splice(i, 1); else friends.push(n);
+  saveFriends();
+}
+function renderFriendList() {
+  const box = $('friendList');
+  if (!box || friends === null) return;
+  box.textContent = friends.length ? friends.join(', ') : 'nobody - double click to add';
+  box.classList.toggle('ok', friends.length > 0);
+}
+function renderFriendBox() {
+  if (!$('friendBox').classList.contains('show')) return;
+  const chips = $('friendChips');
+  chips.textContent = '';
+  if (!friends.length) chips.append(el('span', { class: 'dim', text: 'The list is empty - add the players around, or any nick below' }));
+  for (const n of friends)
+    chips.append(el('span', { class: 'fchip' }, n, el('button', { text: '✕', title: 'remove', onclick: () => friendToggle(n) })));
+  $('friendCharName').textContent = charLabel(cur);
+  const near = $('friendNear'), s = ST(), list = (s && s.players) || [];
+  near.textContent = '';
+  if (!live()) near.append(el('div', { class: 'dim', text: 'The bot is off - start pve.txt on the character to see who stands around' }));
+  else if (!list.length) near.append(el('div', { class: 'dim', text: 'Nobody within 3000 of him' }));
+  for (const p of [...list].sort((a, b) => a.dist - b.dist)) {
+    const inL = friends.some(x => x.toLowerCase() === p.name.toLowerCase());
+    near.append(el('div', { class: 'row', style: 'padding:3px 0; border-bottom:1px solid var(--line)' },
+      el('b', { text: p.name, style: 'flex:1' }),
+      el('span', { class: 'muted', text: p.dist + (p.member ? ' · party' : '') }),
+      el('button', { class: inL ? 'ghost' : '', text: inL ? '✓ listed' : '+ add', onclick: () => friendToggle(p.name) })));
+  }
+}
+async function openFriendBox() {
+  await loadFriends(true);
+  $('friendBox').classList.add('show');
+  renderFriendBox();
+}
+$('friendEdit').onclick = openFriendBox;
+$('friendList').ondblclick = openFriendBox;
+$('friendClose').onclick = () => $('friendBox').classList.remove('show');
+$('friendBox').onclick = e => { if (e.target === $('friendBox')) $('friendBox').classList.remove('show'); };
+$('friendAddBtn').onclick = () => { const n = $('friendAdd').value.trim(); if (!n) return; $('friendAdd').value = ''; if (!friends.some(x => x.toLowerCase() === n.toLowerCase())) { friends.push(n); saveFriends(); } };
+$('friendAdd').onkeydown = e => { if (e.key === 'Enter') $('friendAddBtn').onclick(); };
 function renderAlerts() {
   bindAll($('pgAlerts'));
-  const na = $('noAlert'); if (document.activeElement !== na) na.value = cfg.noalert.join('\n');
-  na.oninput = () => { cfg.noalert = na.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean); scheduleSave(); };
+  loadFriends().then(renderFriendList);
   const d = String(cfg.pvp_delay || '700 1500').split(/\s+/).map(Number), a = $('pvpMin'), b = $('pvpMax');
   if (document.activeElement !== a) a.value = d[0] || 0; if (document.activeElement !== b) b.value = d[1] || d[0] || 0;
   a.onchange = b.onchange = () => { const x = Math.max(0, num(a.value, 700)), y = Math.max(x, num(b.value, 1500)); cfg.pvp_delay = Math.round(x) + ' ' + Math.round(y); scheduleSave(); };
+}
+
+// ===================== PRESETS (preset-<name>.pve / loc-<name>.pve / defaults.pve) =====================
+// a preset file holds a full settings snapshot; applying copies only its part over the character
+const LOC_KEYS = ['grid', 'grid_ver', 'town_wait', 'death', 'roam', 'roam_wait', 'radius', 'geo', 'geo_slope'];
+const OWN_KEYS = ['run', 'run_id', 'profile', 'debug', 'h_focus', 'player_alert', 'champ_alert', 'pm_alert', 'chat_alert', 'preset'];   // never travel with a preset
+const PRESET_KEYS = KEYS.filter(k => !LOC_KEYS.includes(k) && !OWN_KEYS.includes(k));
+const slug = s => String(s || '').trim().replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30);
+async function loadDefaults() {
+  const o = { p: '', l: '' };
+  try {
+    const r = await apiGet('/api/file?name=defaults.pve'); if (r.status === 204) return o;
+    for (const ln of (await r.text()).split(/\r?\n/)) { const m = /^(preset|loc)=(.*)$/.exec(ln.trim()); if (m) o[m[1] === 'preset' ? 'p' : 'l'] = m[2].trim(); }
+  } catch (e) {}
+  return o;
+}
+async function saveDefaults(d) {
+  try { await fetch('/api/file?name=defaults.pve', { method: 'PUT', headers: HDR, body: 'preset=' + d.p + '\r\nloc=' + d.l + '\r\n' }); } catch (e) {}
+}
+async function readPresetCfg(kind, name) {
+  const r = await apiGet('/api/file?name=' + encodeURIComponent((kind === 'p' ? 'preset-' : 'loc-') + name + '.pve'));
+  if (r.status === 204) return null;
+  return parseCfg(await r.text());
+}
+function applyPresetCfg(kind, o) {
+  if (kind === 'p') {
+    for (const k of PRESET_KEYS) cfg[k] = o[k];
+    cfg.rules = o.rules; cfg.mobs = o.mobs; cfg.supply = o.supply; cfg.rebuff_bypass = o.rebuff_bypass;
+  } else {
+    for (const k of LOC_KEYS) cfg[k] = o[k];
+    cfg.grid_ver = String(Date.now());
+  }
+}
+async function applyPreset(kind, name) {
+  try {
+    const o = await readPresetCfg(kind, name);
+    if (!o) { toast('No such ' + (kind === 'p' ? 'preset' : 'location')); return; }
+    applyPresetCfg(kind, o);
+    if (kind === 'p') { cfg.preset = name; presetPushed = presetSig(cfg); }   // applied = BOUND: edits save into the preset
+    selRule = -1;
+    scheduleSave(); renderAll(); askSkillInfo();
+    toast(kind === 'p' ? 'Preset ' + name + ' bound to ' + charLabel(cur) + ' — the Fight / Farm pages now edit the preset' : 'Map & way ' + name + ' applied to ' + charLabel(cur));
+  } catch (e) { toast('Not applied: ' + e.message); }
+}
+// the farm preset is an ENTITY (preset-<name>.pve): the character holds only its name (preset=);
+// opening the character pulls the entity in, every later edit is saved back into it (saveNow)
+function presetSig(c) { return JSON.stringify([PRESET_KEYS.map(k => c[k]), c.rules, c.mobs, c.supply, c.rebuff_bypass]); }
+let presetPushed = '';               // what of our cfg is already inside the preset file (no idle rewrites)
+async function syncFromPreset() {
+  presetPushed = '';
+  const name = (cfg.preset || '').trim();
+  if (!name) return;
+  try {
+    const o = await readPresetCfg('p', name);
+    if (!o) { toast('The preset «' + name + '» of ' + charLabel(cur) + ' is missing — his own copy runs'); return; }
+    const before = presetSig(cfg);
+    applyPresetCfg('p', o);
+    presetPushed = presetSig(cfg);
+    if (presetSig(cfg) !== before) scheduleSave();   // the entity changed since: the character catches up
+  } catch (e) {}
+}
+function renderPresetBar() {
+  const name = (cfg.preset || '').trim();
+  const sig = JSON.stringify([name, presetFiles.p]);
+  for (const id of ['presetBarF', 'presetBarT']) {
+    const host = $(id);
+    if (!host || host.dataset.sig === sig) continue;
+    if (host.querySelector('select') === document.activeElement) continue;
+    host.dataset.sig = sig;
+    host.textContent = '';
+    const sel = el('select', { style: 'max-width:220px', title: 'the farm preset ENTITY (preset-*.pve): rules, targets, buffs and farm mode under one name. Bound, these pages edit the PRESET - every character with it farms the same. The map and way stay with the character / the map' });
+    sel.append(el('option', { value: '', text: '— own settings —' }));
+    for (const n of [...presetFiles.p].sort((a, b) => a.localeCompare(b))) sel.append(el('option', { value: n, text: n }));
+    if (name && !presetFiles.p.includes(name)) sel.append(el('option', { value: name, text: name + ' (missing!)' }));
+    sel.append(el('option', { value: '\u0000new', text: '+ save as new preset…' }));
+    sel.value = name;
+    sel.onchange = async () => {
+      if (sel.value === '\u0000new') {
+        const n = slug(prompt('Save the fight / farm settings of ' + charLabel(cur) + ' as a preset:', '') || '');
+        if (!n) { sel.value = name; return; }
+        cfg.preset = n;
+        presetPushed = '';                                  // saveNow writes preset-<n>.pve right away
+        if (!presetFiles.p.includes(n)) presetFiles.p.push(n);
+        scheduleSave(); renderAll();
+        toast('Preset ' + n + ' born from ' + charLabel(cur) + ' — these pages now edit it');
+      } else if (sel.value === '') {
+        cfg.preset = '';
+        presetPushed = '';
+        scheduleSave(); renderAll();
+        toast(charLabel(cur) + ' unbound — his settings are his own copy again');
+      } else await applyPreset('p', sel.value);
+    };
+    host.append(el('span', { class: 'muted', text: 'Preset' }), sel);
+  }
+}
+// a new character: the starred preset / location instead of the bare defaults
+async function applyDefaults() {
+  const d = await loadDefaults();
+  for (const [kind, name] of [['p', d.p], ['l', d.l]]) {
+    if (!name) continue;
+    try {
+      const o = await readPresetCfg(kind, name);
+      if (o) {
+        applyPresetCfg(kind, o);
+        if (kind === 'p') { cfg.preset = name; presetPushed = presetSig(cfg); }   // a new character is BOUND to the starred preset
+      }
+    } catch (e) {}
+  }
+}
+async function savePresetAs(kind) {
+  const inp = $(kind === 'p' ? 'presetNameP' : 'presetNameL'), name = slug(inp.value);
+  if (!name) { toast('Type a name first'); inp.focus(); return; }
+  const fn = (kind === 'p' ? 'preset-' : 'loc-') + name + '.pve';
+  try {
+    const r = await fetch('/api/file?name=' + encodeURIComponent(fn), { method: 'PUT', headers: HDR, body: cfgText(cfg) });
+    if (!r.ok) throw new Error(await r.text());
+    inp.value = '';
+    if (!presetFiles[kind].includes(name)) presetFiles[kind].push(name);
+    if (kind === 'p') { cfg.preset = name; presetPushed = presetSig(cfg); scheduleSave(); renderPresetBar(); }   // saved = bound
+    renderPresets(); toast('Saved ' + fn + ' (from ' + charLabel(cur) + ')' + (kind === 'p' ? ' — and bound to him' : ''));
+  } catch (e) { toast('Not saved: ' + e.message); }
+}
+async function delPreset(kind, name) {
+  if (!confirm('Delete ' + (kind === 'p' ? 'preset ' : 'location ') + name + '? It cannot be undone.')) return;
+  try {
+    const r = await fetch('/api/file/delete?name=' + encodeURIComponent((kind === 'p' ? 'preset-' : 'loc-') + name + '.pve'), { method: 'PUT', headers: HDR });
+    if (!r.ok) throw new Error(await r.text());
+    presetFiles[kind] = presetFiles[kind].filter(x => x !== name);
+    renderPresets(); toast('Deleted');
+  } catch (e) { toast('Not deleted: ' + e.message); }
+}
+let defCache = { p: '', l: '' };
+async function renderPresets() {
+  defCache = await loadDefaults();
+  if (page !== 'presets') return;
+  for (const kind of ['p', 'l']) {
+    const box = $(kind === 'p' ? 'presetRowsP' : 'presetRowsL'); box.textContent = '';
+    const names = [...presetFiles[kind]].sort((a, b) => a.localeCompare(b));
+    if (!names.length) { box.append(el('div', { class: 'dim', text: 'None saved yet — set a character up, type a name below and save' })); continue; }
+    for (const n of names) {
+      const isDef = defCache[kind] === n;
+      box.append(el('div', { class: 'row', style: 'padding:4px 0; border-bottom:1px solid var(--line); flex-wrap:nowrap' },
+        el('button', { class: 'icon ghost', title: isDef ? 'the default for new characters (click to unset)' : 'make it the default for new characters', text: isDef ? '★' : '☆', style: isDef ? 'color:var(--warn)' : '', onclick: async () => { defCache[kind] = isDef ? '' : n; await saveDefaults(defCache); renderPresets(); } }),
+        el('b', { text: n, style: 'flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap' }),
+        el('button', { text: kind === 'p' ? 'Bind' : 'Apply', title: kind === 'p' ? 'bind «' + n + '» to ' + charLabel(cur) + ': he farms by it, and the Fight / Farm pages edit the preset itself' : 'overwrite this part of ' + charLabel(cur) + ' with «' + n + '»', onclick: () => applyPreset(kind, n) }),
+        el('button', { class: 'icon ghost danger', text: '✕', title: 'Delete', onclick: () => delPreset(kind, n) })));
+    }
+  }
+}
+$('presetSaveP').onclick = () => savePresetAs('p');
+$('presetSaveL').onclick = () => savePresetAs('l');
+$('presetNameP').onkeydown = e => { if (e.key === 'Enter') savePresetAs('p'); };
+$('presetNameL').onkeydown = e => { if (e.key === 'Enter') savePresetAs('l'); };
+
+// ===================== TOOLS (the caught bypasses) =====================
+function copyText(t) {
+  try { navigator.clipboard.writeText(t); toast('Copied'); }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = t; document.body.append(ta); ta.select();
+    try { document.execCommand('copy'); toast('Copied'); } catch (x) { toast('Not copied'); } ta.remove();
+  }
+}
+// the sniffer heartbeat: while the Tools page is open the bots keep their packet hooks listening;
+// no beat for 10 s (the page left, the panel hidden) - they stop touching the packets
+function sniffBeat() {
+  if (page !== 'tools' || document.hidden) return;
+  fetch('/api/file?name=sniff.pve', { method: 'PUT', headers: HDR, body: String(Date.now()) }).catch(() => {});
+}
+setInterval(sniffBeat, 2000);
+function renderTools() {
+  sniffBeat();
+  const s = ST(), list = (s && s.bypasses) || [], tb = $('bpBody');
+  const sig = JSON.stringify(list);
+  if (tb.dataset.sig === sig) return;
+  tb.dataset.sig = sig;
+  tb.textContent = '';
+  $('bpEmpty').hidden = list.length > 0;
+  for (const b of list) {
+    tb.append(el('tr', null,
+      el('td', { class: 'muted mono', text: b.t }),
+      el('td', null, b.npc ? el('span', null, el('b', { text: b.name || ('#' + b.npc) }), el('small', { class: 'dim', text: '  ' + b.npc })) : el('span', { class: 'dim', text: '—' })),
+      el('td', null, el('span', { class: 'mono', style: 'word-break:break-all; cursor:copy', title: 'click to copy', text: b.bp, onclick: () => copyText(b.bp) })),
+      el('td', null, el('div', { class: 'row', style: 'gap:4px; flex-wrap:nowrap' },
+        el('button', { class: 'wact', text: '→ teleport', title: 'into the way draft as the teleport bypass (page Map → Way → Save as…)', onclick: () => { wayDraft.tp = b.bp; renderWayFields(); toast('Teleport in the way draft — Map → Way → Save as…'); } }),
+        el('button', { class: 'wact', text: '→ hop', title: 'into the way draft as a hop: this NPC (' + (b.name || b.npc) + '), this spot, this bypass', onclick: () => { if (wayDraft.hops.length >= 15) { toast('Up to 15 hops'); return; } wayDraft.hops.push({ npc: b.npc, point: b.x + ' ' + b.y + ' ' + b.z, bp: b.bp }); toast('Hop in the way draft — Map → Way → Save as…'); } }),
+        el('button', { class: 'wact', text: '→ buffer', title: 'append to the buffer bypasses (page Buffs & shop)', onclick: () => { cfg.rebuff_bypass.push(b.bp); scheduleSave(); toast('Added to the buffer bypasses'); } })))));
+  }
 }
 
 // ===================== LOG =====================
@@ -1536,12 +2232,14 @@ function renderLog() {
 }
 
 // ===================== start =====================
-showPage(['fight', 'mobs', 'map', 'buffs', 'alerts', 'log'].includes(page) ? page : 'fight');
+showPage(['fight', 'farmtype', 'mobs', 'map', 'buffs', 'human', 'alerts', 'presets', 'tools', 'log'].includes(page) ? page : 'fight');
 renderAll();
 pollList();
+pollWindows();
 setInterval(pollList, 2500);
 setInterval(pollState, 1000);
 setInterval(pollCfg, 2500);
+setInterval(pollWindows, 2000);
 window.addEventListener('beforeunload', () => flushAll());
 </script>
 </body>

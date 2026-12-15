@@ -85,6 +85,24 @@ namespace PvePanel
                 e.Handled = true;
                 Tray.OpenExternal(e.Uri);
             };
+            cw.ProcessFailed += (s, e) => Dispatcher.BeginInvoke(new Action(() => OnWebFailed(e.ProcessFailedKind)));
+        }
+
+        /// <summary>A WebView2 process died (after hours the GPU / renderer can: the window turns the plain background
+        /// colour). The browser process itself gone - the control is built anew; anything else - the page loaded again.</summary>
+        void OnWebFailed(CoreWebView2ProcessFailedKind kind)
+        {
+            if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                var grid = (System.Windows.Controls.Grid)Content;
+                grid.Children.Remove(Web);
+                try { Web.Dispose(); } catch (Exception) { }
+                Web = new Microsoft.Web.WebView2.Wpf.WebView2();
+                Web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(10, 13, 18);
+                grid.Children.Insert(0, Web);
+            }
+            _reload = true;
+            if (IsVisible) _ = LoadAsync();
         }
 
         void ShowDown(bool starting)

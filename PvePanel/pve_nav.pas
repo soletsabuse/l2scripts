@@ -65,6 +65,7 @@ function NavSeeFromUs(X, Y: integer): boolean;
 function NavIsFree(X, Y: integer): boolean;     // a walkable cell of the map (no map = true)
 function NavGridIs(GridFile: string): boolean;  // this .navgrid is the loaded nav map (its cells are here)
 function NavGridFree(X, Y: integer): boolean;   // a walkable cell of the loaded .navgrid (outside it: false)
+function NavWalkCell(X, Y: integer): boolean;   // a WALK cell only: the sight cells (",") say false here
 // the strict map: runs on walkable (green) cells only - a run line / a click never crosses red or unknown, never
 // ends there; standing in it we first step out onto green. Sight (NavSee, a shot) passes walkable and sight cells
 // (the viewer's blue, "," in the rows: mobs stand there, we never run there); red / unknown block it, an end in
@@ -1527,6 +1528,19 @@ begin
   if (not result) and (Length(NgView) = NgW * NgH) then result := NgView[cy * NgW + cx];   // mobs stand in the sight cells too
 end;
 
+// the walk cells alone: a mob on a sight cell is OUTSIDE the farm area (geo: targets only inside)
+function NavWalkCell(X, Y: integer): boolean;
+var cx, cy: integer;
+begin
+  result := false;
+  if not NmGridOn then exit;
+  if (X < NgX0) or (Y < NgY0) then exit;
+  cx := (X - NgX0) div NgCell;
+  cy := (Y - NgY0) div NgCell;
+  if (cx >= NgW) or (cy >= NgH) then exit;
+  result := NgFree[cy * NgW + cx];
+end;
+
 // PvePanel: the map off - another NavSetGrid / NavSetZone + NavBuild load a new one while the script runs. The counters
 // the loaders add to start from 0, the way tables / the waypoint cache / the run memory of the old graph go
 procedure NavReset();
@@ -2217,6 +2231,34 @@ end;
 
 // where to click now on the way to X, Y: the farthest node of the route that is in sight of us
 // (a short cut over the nodes before it); false = the target is in sight itself, or no way
+// the goal lies beyond the loaded grid (the geo window follows us: a far spot is always off it)
+function NmOffGrid(X, Y: integer): boolean;
+begin
+  result := NmGridOn and ((X < NgX0) or (Y < NgY0) or (X > NgX0 + NgW * NgCell) or (Y > NgY0 + NgH * NgCell));
+end;
+
+// a far goal: the graph node nearest to it stands in - we walk the window toward it, the window
+// re-anchors on the way and the next one carries us farther
+procedure NmFarGoal(var X, Y: integer);
+var k, Best: integer;
+  BD, Dd: double;
+begin
+  if (not NmReady) or (NavN <= 0) or (not NmOffGrid(X, Y)) then exit;
+  Best := -1;
+  BD := 1E18;
+  for k := 0 to NavN - 1 do begin
+    Dd := NmSq(NavX[k] - X) + NmSq(NavY[k] - Y);
+    if Dd < BD then begin
+      BD := Dd;
+      Best := k;
+    end;
+  end;
+  if Best >= 0 then begin
+    X := NavX[Best];
+    Y := NavY[Best];
+  end;
+end;
+
 function NavWaypoint(X, Y: integer): boolean;
 var k, i, n, Best, Lim, UX, UY, PX, PY: integer;
   R: string;
@@ -2235,6 +2277,13 @@ begin
     result := true;
     if NmDbg then NmLog('waypoint to ' + NmXY(X, Y) + ': we stand in red / unknown - out onto green at ' + NmXY(NmWpX, NmWpY));
     exit;
+  end;
+  // the goal beyond the loaded grid (the geo window follows us; the spot may be far across the world):
+  // the graph node nearest to the goal stands in - we walk the window toward it, the window re-anchors
+  // on the way and the next one carries us farther (a straight click at a far goal runs into a wall)
+  if NmOffGrid(X, Y) then begin
+    NmFarGoal(X, Y);
+    if NmDbg then NmLog('waypoint: the far goal - the node nearest to it at ' + NmXY(X, Y) + ' stands in');
   end;
   // the same answer as a moment ago when neither the target nor we moved much (it is called every
   // tick; a route count is the heaviest thing of the farm)
@@ -3150,6 +3199,10 @@ procedure NavStep(X, Y, Z: integer; Graph: boolean);
 var TX, TY, UX, UY: integer;
 begin
   if NmDriving() then exit;
+  if Graph and NmOffGrid(X, Y) then begin
+    if not NmReady then exit;          // the graph of a fresh window is still building: no blind straight click across the world
+    NmFarGoal(X, Y);                   // the node nearest to the far goal stands in - the strict clamp below aims right too
+  end;
   TX := X;
   TY := Y;
   if Graph and NmReady and NavWaypoint(X, Y) then begin

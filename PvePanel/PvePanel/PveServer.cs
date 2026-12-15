@@ -61,6 +61,7 @@ namespace PvePanel
         static readonly Regex LiveRe = new Regex(@"^[A-Za-z0-9_-]{1,40}\.navlive$", RegexOptions.IgnoreCase);
         static readonly Regex TileRe = new Regex(@"^[0-9]{1,3}_[0-9]{1,3}(_[A-Za-z0-9]{1,8})?\.jpg$", RegexOptions.IgnoreCase);
         const int FreshMs = 6000;              // the bot writes its state every second
+        const int AgentFreshMs = 6000;         // the window agent (winagent.txt) writes agent.json every second
         const int LiveFreshMs = 120000;
         const int MaxBody = 32 * 1024 * 1024;  // the biggest maps are ~5 MB
 
@@ -275,7 +276,7 @@ namespace PvePanel
         {
             var st = new PveStatus { Up = Running, Error = LastError };
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            foreach (var f in FilesIn(Paths.PveDir, CharFileRe).Where(f => f.EndsWith(".pve.json", StringComparison.OrdinalIgnoreCase)))
+            foreach (var f in FilesIn(Paths.CfgDir, CharFileRe).Where(f => f.EndsWith(".pve.json", StringComparison.OrdinalIgnoreCase)))
             {
                 var name = Path.GetFileName(f);
                 var cs = new CharStatus { Tag = name.Substring(0, name.Length - ".pve.json".Length) };
@@ -420,12 +421,12 @@ namespace PvePanel
             switch (path)
             {
                 case "/api/list":
-                    await Reply(s, 200, FileListJson(FilesIn(Paths.PveDir, CharFileRe)), "application/json; charset=utf-8");
+                    await Reply(s, 200, FileListJson(FilesIn(Paths.CfgDir, CharFileRe)), "application/json; charset=utf-8");
                     return;
                 case "/api/file":
                 {
                     if (!CharFileRe.IsMatch(fname)) { await Reply(s, 400, "bad name"); return; }
-                    await SendFile(s, Path.Combine(Paths.PveDir, fname));
+                    await SendFile(s, Path.Combine(Paths.CfgDir, fname));
                     return;
                 }
                 case "/api/status":
@@ -478,6 +479,31 @@ namespace PvePanel
                     await Reply(s, 200, SkillsJson(ids ?? ""), "application/json; charset=utf-8");
                     return;
                 }
+                case "/api/geowin":
+                {
+                    // the editor's geo preview: the reachability window round x y z as navgrid text
+                    int P(string k, int d) { return q.TryGetValue(k, out var v) && int.TryParse(v, out var n) ? n : d; }
+                    int gx = P("x", 0), gy = P("y", 0), gh2 = P("half", 4000), gs = P("slope", 40);
+                    // z=auto: the service picks the floor most of the centre cells share
+                    int gz = q.TryGetValue("z", out var zv) && zv != "auto" && int.TryParse(zv, out var zn) ? zn : int.MinValue;
+                    if (gx == 0 && gy == 0) { await Reply(s, 400, "x y needed"); return; }
+                    string txt;
+                    try { txt = GeoService.Preview(gx, gy, gz, gh2, gs); }
+                    catch (Exception e) { await Reply(s, 500, "geo: " + e.Message); return; }
+                    await Reply(s, 200, txt, "text/plain; charset=utf-8");
+                    return;
+                }
+                case "/api/windows":
+                {
+                    // the Adrenaline windows as the agent (winagent.txt in one window) reports them; 204 = no agent
+                    var p = Path.Combine(Paths.PveDir, "agent.json");
+                    long mod = 0;
+                    try { if (File.Exists(p)) mod = ModOf(p); } catch (IOException) { }
+                    byte[]? data = mod > 0 && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - mod <= AgentFreshMs ? ReadShared(p) : null;
+                    if (data == null) { await Reply(s, 204, Array.Empty<byte>(), "application/json"); return; }
+                    await Reply(s, 200, data, "application/json; charset=utf-8", "X-Mod: " + mod + "\r\n");
+                    return;
+                }
                 case "/api/profiles":
                 {
                     var names = FilesIn(Paths.ProfilesDir, new Regex(@"^[^\\/]{1,80}\.xml$", RegexOptions.IgnoreCase)).Select(Path.GetFileName);
@@ -517,7 +543,36 @@ namespace PvePanel
                         await Reply(s, 400, "bad name");       // the bot's state is the bot's
                         return;
                     }
-                    await WriteTo(s, Path.Combine(Paths.PveDir, fname), body);
+                    await WriteTo(s, Path.Combine(Paths.CfgDir, fname), body);
+                    return;
+                }
+                case "/api/file/delete":
+                {
+                    // only the panel's preset / location files, never a character's settings
+                    if (!CharFileRe.IsMatch(fname) || !Regex.IsMatch(fname, @"^(preset-|loc-)", RegexOptions.IgnoreCase))
+                    {
+                        await Reply(s, 400, "bad name");
+                        return;
+                    }
+                    try
+                    {
+                        var p = Path.Combine(Paths.CfgDir, fname);
+                        if (File.Exists(p)) File.Delete(p);
+                    }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                    {
+                        await Reply(s, 500, "not removed: " + e.Message);
+                        return;
+                    }
+                    await Reply(s, 200, "ok");
+                    return;
+                }
+                case "/api/wincmd":
+                {
+                    // one command for the window agent: "seq|start|hwnd" / "seq|stop|hwnd"
+                    var cmd = DecodeText(body).Trim();
+                    if (!Regex.IsMatch(cmd, @"^\d{1,20}\|(start|stop)\|\d{1,12}$")) { await Reply(s, 400, "bad command"); return; }
+                    await WriteTo(s, Path.Combine(Paths.PveDir, "agent.cmd"), Encoding.ASCII.GetBytes(cmd + "\r\n"));
                     return;
                 }
                 case "/api/map":

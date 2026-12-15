@@ -29,6 +29,7 @@ namespace PvePanel
             }
             Paths.EnsureFolders();
             PanelSettings.Load();
+            GeoService.Start();            // geodata windows for the bots (Nav\geo_*.navgrid on request)
             _tray = new Tray();
             _wait = ThreadPool.RegisterWaitForSingleObject(_showEvt,
                 (s, t) => Dispatcher.BeginInvoke(new Action(() => _tray?.ShowPanel())), null, -1, false);
@@ -38,6 +39,7 @@ namespace PvePanel
 
         void OnExit(object sender, ExitEventArgs e)
         {
+            GeoService.Stop();
             _wait?.Unregister(null);
             _tray?.Dispose();
             if (_owner) _one?.ReleaseMutex();

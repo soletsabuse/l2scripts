@@ -7,3 +7,6 @@
 # written by enchant.txt every second (the bag, the run) and by enchant.html (a fresh bag asked for)
 *.ench.json
 *.ench.req
+
+# PTS geodata regions (hundreds of MB, local only)
+PvePanel/data/geodata/

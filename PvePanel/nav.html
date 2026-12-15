@@ -249,6 +249,7 @@
   <div class="grp">
     <button id="open" data-ic="open" title="Open .navgrid / .zmap / .navtrace / .txt (or drop files anywhere on the page)">Open</button><input id="file" type="file" accept=".zmap,.navtrace,.navgrid,.txt,.json" multiple hidden>
     <button id="save" class="primary" data-ic="save" title="Save the .navgrid (Ctrl+S)">Save</button>
+    <button id="saveAs" data-ic="save" title="Save a COPY under a new name - the screen switches to it, the old file stays as it was">Save as…</button>
     <button id="cfgBtn" data-ic="sliders" title="Farm script settings">Settings</button>
   </div>
   <span class="vsep"></span>
@@ -263,7 +264,9 @@
     <button data-tool="route" data-ic="route" title="Route A→B: how the bot will run">Route</button>
   </div>
   <div class="grp seg">
+    <button id="zoneBtn" class="primary" data-ic="area" title="THE quick way: a fresh zone_<nick> map, you click the corners of the farm zone (Enter closes), it saves itself and the character farms it with the geodata movement. Works right over the Geo view too">Farm zone</button>
     <button data-tool="room" data-ic="room">Room</button>
+    <button data-tool="area" data-ic="area" title="Farm area: click the corners of a polygon, Enter or the first corner closes it - the INSIDE becomes Walkable cells. That is the boundary for the geodata movement: rough is fine, the geodata brings the precision">Area</button>
     <button data-tool="spot" data-ic="star">Spot</button>
     <button data-tool="safe" data-ic="shield">Safe</button>
     <button data-tool="node" data-ic="node" title="Own graph node: the bot runs through it too">Node</button>
@@ -271,6 +274,7 @@
     <button data-tool="erase" data-ic="erase" title="Remove a node, rail, farm spot, the safe point or a room corner">Erase</button>
   </div>
   <div class="grp">
+    <button id="geoMode" data-ic="geo" title="Geodata movement mode of THIS map (saved as K geo): the drawn Walk area is only WHERE to farm - the real passability comes from data\geodata and lights up right here inside the area (green runs, blue seen-only, red wall). Off = the classic hand-drawn navgrid, everything by hand as before">Geo</button>
     <button id="regen" class="primary" data-ic="regen" title="Paint the whole map first (the brush only colours the cells), then Rebuild: the empty margin is cut off, the bot's graph (nodes and links) is built from the painted cells. A yellow ring: painted since the last Rebuild">Rebuild</button>
     <button id="undo" class="icon" data-ic="undo" title="Undo (Ctrl+Z)"></button>
     <button id="helpBtn" class="icon ghost" data-ic="help" title="Help"></button>
@@ -348,6 +352,8 @@ const IC = {
   fill: '<path d="M19 11 11 3l-8.5 8.5a2 2 0 0 0 0 2.8l5.2 5.2a2 2 0 0 0 2.8 0z"/><path d="M5 2l5 5M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 2-4 2-4s2 2.4 2 4z"/>',
   route: '<circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19h8a3.5 3.5 0 0 0 0-7h-9a3.5 3.5 0 0 1 0-7h8"/>',
   room: '<path d="M12 3l9 6.5-3.5 10.5h-11L3 9.5z"/>',
+  area: '<path d="M12 3l9 6.5-3.5 10.5h-11L3 9.5z"/><path d="M9.5 12h.01M12.5 14.5h.01M14.5 11.5h.01"/>',
+  geo: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.2 3.6 3.2 14.4 0 18M12 3c-3.2 3.6-3.2 14.4 0 18"/>',
   star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
   shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
   node: '<path d="M12 3l9 9-9 9-9-9z"/>',
@@ -385,6 +391,7 @@ const TOOLS = {
   fill: ['fill', 'Fill', 'Click inside a closed shape to flood it with the chosen colour, like in Paint. With "Stop at run lines" the run lines work as walls.'],
   route: ['route', 'Route A→B', 'Click A, then B: the orange line is exactly how the bot will run it.'],
   room: ['room', 'Room', 'Click the corners; Enter or a click on the first corner closes it, Esc cancels, Backspace removes the last corner. Drag a corner to move it. Room settings — the panel on the right.'],
+  area: ['area', 'Farm area', 'Click the corners; Enter or a click on the first corner closes the polygon and fills its INSIDE with Walkable cells — the farm boundary for the geodata movement. Rough is fine: the geodata brings the precision. Esc cancels, Backspace removes the last corner.'],
   spot: ['star', 'Farm spot', 'Click to place, drag the star to move. Coordinates and rooms — the panel on the right.'],
   safe: ['shield', 'Safe point', 'Click to place, drag to move.'],
   node: ['node', 'Node', 'An own graph node: the bot runs through it too. Click to place, drag to move.'],
@@ -405,6 +412,8 @@ let railDraw = null;                               // a rail being drawn
 let ptDrag = null;                                 // a farm spot / the safe point / an own node being dragged
 let bans = [];                                     // graph nodes removed ("X x y"): none is built there
 let rooms = [], spots = [], safe = null, roomDraw = null, roomDrag = null, selRoom = -1;   // map extras
+let areaDraw = null;                       // the farm-area polygon being clicked (tool Area)
+let zoneForTag = '';                       // one-click farm zone: the closed Area saves itself as zone_<tag> and binds
 const ROOM_COL = ['#ffd166', '#5ee6ff', '#ff9f1c', '#c792ea', '#3ddc84', '#ff5d6c', '#4fb3ff', '#f78fb3'];
 const tiles = {};
 const W = () => cv.clientWidth, H = () => cv.clientHeight;
@@ -419,13 +428,35 @@ function newGrid(x0, y0, x1, y1, cell) {
   return { x0: Math.floor(x0 / cell) * cell - cell * 4, y0: Math.floor(y0 / cell) * cell - cell * 4, cell,
     w: Math.ceil((x1 - x0) / cell) + 9, h: Math.ceil((y1 - y0) / cell) + 9, z: 0, f: null };
 }
+// the x of every edge crossing the row py (even-odd), sorted
+function zoneXs(pts, py) {
+  const xs = [];
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i], b = pts[j];
+    if ((a[1] > py) !== (b[1] > py)) xs.push((b[0] - a[0]) * (py - a[1]) / (b[1] - a[1]) + a[0]);
+  }
+  return xs.sort((x, y) => x - y);
+}
+// scanline over the zone polygons: rows of spans, not a point test per cell - a big zone at a
+// small cell used to freeze the page for a long while, now it is instant at any cell size
 function gridFromZone() {
   const cell = +$('cell').value || 4, xs = zone.outer.map(p => p[0]), ys = zone.outer.map(p => p[1]);
   const g = newGrid(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), cell);
   g.f = new Uint8Array(g.w * g.h);
-  for (let cy = 0; cy < g.h; cy++) for (let cx = 0; cx < g.w; cx++) {
-    const p = [g.x0 + cx * cell + cell / 2, g.y0 + cy * cell + cell / 2];
-    g.f[cy * g.w + cx] = inPoly(p, zone.outer) && !zone.inner.some(h => inPoly(p, h)) ? 1 : 0;
+  const span = (py, pts, val, base) => {
+    const xi = zoneXs(pts, py);
+    for (let k = 0; k + 1 < xi.length; k += 2) {
+      let a = Math.ceil((xi[k] - g.x0 - cell / 2) / cell), b = Math.floor((xi[k + 1] - g.x0 - cell / 2) / cell);
+      if ((g.x0 + b * cell + cell / 2) >= xi[k + 1]) b--;        // the centre must be strictly inside
+      if (a < 0) a = 0;
+      if (b > g.w - 1) b = g.w - 1;
+      for (let cx = a; cx <= b; cx++) g.f[base + cx] = val;
+    }
+  };
+  for (let cy = 0; cy < g.h; cy++) {
+    const py = g.y0 + cy * cell + cell / 2, base = cy * g.w;
+    span(py, zone.outer, 1, base);
+    for (const h of zone.inner) span(py, h, 0, base);
   }
   return g;
 }
@@ -833,7 +864,9 @@ function parseFile(text, name) {
     const ext = doc.querySelector('ExternalPoly');
     zone = { outer: ext ? pts(ext) : [], inner: [...doc.querySelectorAll('InternalPolies poly')].map(pts) };
     if (zone.outer.length >= 3 && (!grid || confirm('Start the navmesh over from the zone ' + name + '?\n\nOK — yes; Cancel — keep what is painted, the zone is shown as an outline only'))) {
-      snapshot(); grid = gridFromZone(); gridImg = null; graph = null; }
+      const zc = +prompt('Navmesh cell for the zone, game units.\n40 — the farm maps (pve.txt); smaller = finer edges but a bigger file', +$('cell').value >= 10 ? +$('cell').value : 40);
+      if (zc >= 2) { $('cell').value = Math.round(zc); snapshot(); grid = gridFromZone(); gridImg = null; graph = null; }
+      else toast('No cell given — the zone stays an outline (open it again to generate)'); }
     fname = name.replace(/\.\w+$/, '');
   } else if (/^\s*S\s+-?\d+\s*$/m.test(text) || (/^#\s*navtrace/m.test(text) && !/^G /m.test(text))) {   // a run, or only its farm spots
     if (/^\s*S\s+-?\d+\s*$/m.test(text)) strokes = [];   // only farm spots in it: the guide line on the screen stays
@@ -1018,6 +1051,48 @@ function closeRoom() {
   if (!roomDraw || roomDraw.pts.length < 3) { roomDraw = null; draw(); return; }
   rooms.push({ name: nextRoomName(), min: 6, mode: 'PACK', prio: 1, pts: roomDraw.pts });
   selRoom = rooms.length - 1; roomDraw = null; roomsUi(); draw();
+}
+// the Area tool closed: the polygon's inside becomes Walkable cells (the geo-movement boundary)
+function closeArea() {
+  if (!areaDraw || areaDraw.pts.length < 3) { areaDraw = null; draw(); return; }
+  const pts = areaDraw.pts;
+  areaDraw = null;
+  if (!grid) {
+    const c = +prompt('Cell for the new map, game units (40 is right for a geo boundary — the geodata brings the precision)', 40);
+    if (!(c >= 2)) { draw(); return; }
+    $('cell').value = Math.round(c);
+  }
+  snapshot();
+  for (const q of pts) ensure(q[0], q[1]);
+  const g = grid;
+  const ys = pts.map(q => q[1]);
+  const cy0 = Math.max(0, Math.floor((Math.min(...ys) - g.y0) / g.cell));
+  const cy1 = Math.min(g.h - 1, Math.floor((Math.max(...ys) - g.y0) / g.cell));
+  let n = 0;
+  for (let cy = cy0; cy <= cy1; cy++) {
+    const py = g.y0 + cy * g.cell + g.cell / 2, xi = zoneXs(pts, py);
+    for (let k = 0; k + 1 < xi.length; k += 2) {
+      let a = Math.ceil((xi[k] - g.x0 - g.cell / 2) / g.cell), b = Math.floor((xi[k + 1] - g.x0 - g.cell / 2) / g.cell);
+      if (g.x0 + b * g.cell + g.cell / 2 >= xi[k + 1]) b--;
+      if (a < 0) a = 0;
+      if (b > g.w - 1) b = g.w - 1;
+      for (let cx = a; cx <= b; cx++) {
+        if (g.f[cy * g.w + cx] !== 1) { g.f[cy * g.w + cx] = 1; n++; }
+      }
+    }
+  }
+  gridImg = null; graph = null;
+  regen(); dirty(); draw();
+  geoModeUi(); geoPreview();               // geo mode: the real passability lights up inside the area at once
+  if (zoneForTag) {
+    curSrc = 'own';                        // saves under zone_<tag> with no prompt, replacing the old zone
+    savePanel().then(ok => {
+      if (ok) postUp({ ev: 'zonedone', name: fname + '.navgrid', tag: zoneForTag });
+      zoneForTag = '';
+    });
+    return;
+  }
+  toast('Area: ' + n + ' cells walkable — Save the map, pick it for the character, the geodata does the rest');
   toast('Room ' + rooms[selRoom].name + ' — its settings are in the panel on the right');
 }
 // the erase tool: the nearest thing under the click (in screen pixels): own node, farm spot, safe point,
@@ -1082,9 +1157,9 @@ const PULL_ADV = [
   ['tap_skip_ms', 'A hit mob counts as aggroed, ms', 10000], ['back_penalty', 'Penalty for a mob behind', 400],
   ['hit_range', 'Hit range', 80], ['stuck_ms', 'Stuck, ms', 1500], ['aggro_dist', 'Aggro farther than this does not count', 1500],
   ['stop_ms', 'Stopped, ms', 300], ['reclick_dist', 'Re-click if the mob moved by', 80], ['tick_ms', 'Tick, ms', 30]];
-const BOOLS = { debug_file: '0', debug_run: '0', tap_always: '0', exp_off: '0', private_alert: '1', spots_only: '0', pickup: '1', patrol: '1', skip_champions: '0', champs_last: '1', room_recount: '0', room_ignore_way: '0', mage_body: '0', death_stop: '1', kite: '0', pvp: '0', live: '0' };
+const BOOLS = { debug_file: '0', debug_run: '0', tap_always: '0', exp_off: '0', private_alert: '1', spots_only: '0', pickup: '1', patrol: '1', skip_champions: '0', champs_last: '1', room_recount: '0', room_ignore_way: '0', mage_body: '0', death_stop: '1', kite: '0', pvp: '0', live: '0', geo: '0', hop_resume: '1' };
 const SIMPLE = ['zone', 'config', 'teleport', 'mode', 'zrange', 'weapon', 'corner_radius', 'auto_corner', 'room_players', 'room_avoid', 'champ_hp', 'room_order', 'room_cycle_wait', 'spot_wait_ms', 'spoil_per_mob', 'nav_clear', 'nav_wp_cache_ms', 'debug', 'ranged_ms',
-  'player_alert', 'chat_alert', 'champion_alert', 'telegram', 'mage_spam_ms', 'room_pause_min', 'room_pause_max', 'kite_step', 'kite_range', 'kite_wait', 'kite_near', 'fight', 'pvp_delay'];
+  'player_alert', 'chat_alert', 'champion_alert', 'telegram', 'mage_spam_ms', 'room_pause_min', 'room_pause_max', 'kite_step', 'kite_range', 'kite_wait', 'kite_near', 'fight', 'pvp_delay', 'geo_slope', 'way'];
 // the skill list of the mage fight: Library\Nav\skills.json, one for every map (the farm script reads it) - how
 // each skill is cast, its cast range, AoE radius, name. A page opened from the disk cannot read a file by itself:
 // the list opened / saved here last is kept in the browser (IndexedDB) with the file's handle, and at the start
@@ -1341,10 +1416,17 @@ const CARDS = [
     { k: 'champion_alert', l: 'Champion from MaxHP', type: 'num', ph: '100000', h: '0 — off' },
     { k: 'telegram', l: 'Telegram key', type: 'pass', h: 'the key from the Adrenaline cabinet' },
     { k: 'death_stop', l: 'Stop after a death', type: 'bool', h: 'died → «To Village» → up in town: the script stops (the alert goes to Telegram too). Off — back to the spot via Aden. A farm with no teleport waits for a resurrection either way' }] },
-  { ic: 'compass', c: '#5ee6ff', t: 'Way to the spot', sub: 'Empty — farms where it was started', f: [
+  { ic: 'compass', c: '#5ee6ff', t: 'Way to the spot', sub: 'The map says how to get there (the PvePanel farm reads these too; empty — the character\'s own fields)', f: [
+    { k: 'way', l: 'Named way', ph: 'PVE IoP East', h: 'a way saved in PvePanel\\ways.pve (the panel: Map → Way → Save as…): the teleport, gatekeeper and hops under one name - it fills whatever the fields below leave empty' },
     { k: 'teleport', l: 'Teleport from Aden', ph: '_bbs_teleport?id=...&fromtown=6', h: 'gatekeeper bypass' },
-    { k: 'stp.npc', l: 'Second teleport: NPC', type: 'num' },
-    { k: 'stp.bypass', l: 'Its bypasses', type: 'lines', h: 'one per line' },
+    { k: 'gk.npc', l: 'Town gatekeeper NPC', type: 'num', ph: '30848', h: 'PvePanel farm: the town NPC that gets the teleport bypass (30848 = the Aden gatekeeper)' },
+    { k: 'gk.point', l: '…stands at', ph: '147684 25918 -2008', h: 'x y z where that NPC stands — walked there first' },
+    { k: 'hops', l: 'Hops after the teleport', type: 'lines', ph: '28158|149462 173624 -920|menu_select?ask=7000&reply=2', h: 'PvePanel farm: npc|x y z|bypass per line, run in order after the landing (a PvE-zone teleporter, a second gatekeeper…); no bypass = just the walk, npc 0 = the bypass goes straight to the server' },
+    { k: 'hop_resume', l: 'Continue from a hop in sight', type: 'bool', h: 'standing where a hop\'s NPC is visible: the way back goes on from that hop, no Aden' },
+    { k: 'geo', l: 'Geodata movement on this map', type: 'bool', h: 'PvePanel farm: the walk area of THIS map is the farm boundary, the real passability comes from data\\geodata; the panel cuts the windows by itself' },
+    { k: 'geo_slope', l: 'Max climb per cell', type: 'num', ph: '40', h: '16-unit cells: 64 = everything the game allows, lower = flatter paths (steeper slopes are seen across, never run)' },
+    { k: 'stp.npc', l: 'Second teleport: NPC', type: 'num', h: 'the OLD farm scripts only (pve.txt uses the hops above)' },
+    { k: 'stp.bypass', l: 'Its bypasses', type: 'lines', h: 'one per line (the old farm scripts)' },
     { k: 'path', l: 'Path from the landing point', type: 'lines', ph: 'x y z\nx y z', h: 'x y z points, one per line, run by the server path. Easier: draw a Rail from the landing point into the zone — after the teleport the bot runs it first (its end within 800 of the landing point), no green needed there' }] },
   { ic: 'sliders', c: '#a3aec0', t: 'Misc', sub: 'Experience, debug and run tuning', f: [
     { k: 'exp_off', l: 'Experience off', type: 'bool', h: 'exp?state=off' },
@@ -1370,6 +1452,8 @@ function cfgParse(line) {
     case 'tap': cfg['tap.id'] = f[0] || ''; cfg['tap.range'] = f[1] || ''; break;
     case 'dagger': cfg['dagger.id'] = f[0] || ''; cfg['dagger.hp'] = f[1] || ''; break;
     case 'ignore': cfg.ignore = ids(rest); break;
+    case 'gk': cfg['gk.npc'] = f[0] || ''; cfg['gk.point'] = tail(1); break;                 // the town gatekeeper (pve.txt)
+    case 'hop': cfg.hops = (cfg.hops ? cfg.hops + '\n' : '') + rest; break;                  // npc|x y z|bypass per line
     case 'pull': if (f[0]) cfg['pull.' + f[0].toLowerCase()] = f[1] || ''; break;
     case 'selfbuff': list('selfbuff', [f[0] || '', f[1] || '0', f[2] === '1' ? '1' : '0', ['1', '2', '3'].includes(f[3]) ? f[3] : '0',
       f[4] === '1' ? '1' : '0', +f[5] > 1 ? f[5] : '']); break;   // skill buff onme when toggle max
@@ -1395,6 +1479,8 @@ function cfgLines() {
   if (v('buff.id') === '0') put('buff', 0);
   else if (v('buff.id')) put('buff', v('buff.id'), (v('buff.bypass') || '_bbs_buffer_show\nbook_use?name=s&pre=0&target=Player').split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('|'));
   if (v('stp.npc')) put('second_tp', v('stp.npc'), v('stp.bypass').split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('|'));
+  if (v('gk.npc')) put('gk', v('gk.npc'), v('gk.point'));
+  for (const h of (v('hops') || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)) put('hop', h);
   if (v('path')) { const n = v('path').split(/[^\d-]+/).filter(Boolean); if (n.length >= 3) put('path', n.slice(0, n.length - n.length % 3).join(' ')); }
   for (const r of cfg.selfbuff || []) if (r[0] !== '' && r[0] != null) {   // skill buff [target me first] [when] [toggle] [max mobs]
     const a = [+r[0] || 0, +r[1] || 0, r[2] === '1' ? 1 : 0, +r[3] || 0, r[4] === '1' ? 1 : 0, r[3] === '3' && +r[5] > 1 ? Math.floor(+r[5]) : 0];
@@ -1844,6 +1930,55 @@ function gridPatch(x0, y0, x1, y1) {
   for (let y = y0; y <= y1; y++) for (let i = y * g.w + x0, e = y * g.w + x1; i <= e; i++) u[i] = GRID_COL[f[i]] || 0;
   gridPix.g.putImageData(gridPix.img, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
+// ===== the geo mode (K geo of this map): the geodata passability lit up inside the drawn area =====
+let geoPrev = null;
+const geoOn = () => cv0('geo') === '1';
+function geoModeUi() { const b = $('geoMode'); if (b) b.classList.toggle('on', geoOn()); }
+async function geoPreview() {
+  if (!grid || !geoOn()) { geoPrev = null; draw(); return; }
+  let x0c = 1e9, y0c = 1e9, x1c = -1e9, y1c = -1e9;
+  for (let cy = 0; cy < grid.h; cy++) for (let cx = 0; cx < grid.w; cx++)
+    if (grid.f[cy * grid.w + cx] === 1) { if (cx < x0c) x0c = cx; if (cx > x1c) x1c = cx; if (cy < y0c) y0c = cy; if (cy > y1c) y1c = cy; }
+  if (x1c < x0c) { geoPrev = null; draw(); return; }
+  const wx0 = grid.x0 + x0c * grid.cell, wy0 = grid.y0 + y0c * grid.cell;
+  const wx1 = grid.x0 + (x1c + 1) * grid.cell, wy1 = grid.y0 + (y1c + 1) * grid.cell;
+  const half = Math.min(8000, Math.max(1200, Math.round(Math.max(wx1 - wx0, wy1 - wy0) / 2 + 600)));
+  // the floor: the live character's z only when he is HERE; far away (drawing from town) the
+  // service picks the zone's own floor out of the geodata (z=auto)
+  const mx2 = Math.round((wx0 + wx1) / 2), my2 = Math.round((wy0 + wy1) / 2);
+  const Lm = liveMain();
+  let Lz = 'auto';
+  if (Lm && Lm.d && Lm.d.u && Math.hypot(Lm.d.u.x - mx2, Lm.d.u.y - my2) < 4000) Lz = Lm.d.u.z;
+  else if (grid.z) Lz = grid.z;
+  let t;
+  try { t = await pveText('/api/geowin?x=' + mx2 + '&y=' + my2 + '&z=' + Lz + '&half=' + half + '&slope=' + (+cv0('geo_slope') || 40)); }
+  catch (e) { toast('Geo preview: ' + e.message); return; }
+  if (!t) return;
+  let gx0 = 0, gy0 = 0, gw = 0, gh = 0;
+  const rows = [];
+  for (const line of t.split(/\r?\n/)) {
+    if (line.startsWith('G ')) { const f = line.split(/\s+/); gx0 = +f[1]; gy0 = +f[2]; gw = +f[4]; gh = +f[5]; }
+    else if (line.startsWith('R ')) rows.push(line.slice(2));
+  }
+  if (!rows.length || !geoOn()) return;
+  const cv2 = document.createElement('canvas'); cv2.width = gw; cv2.height = gh;
+  const g2 = cv2.getContext('2d'), img = g2.createImageData(gw, gh), u = new Uint32Array(img.data.buffer);
+  const COL = new Uint32Array(3);
+  [[61, 220, 132, 165], [79, 179, 255, 150], [255, 93, 108, 165]].forEach((c, i) => new Uint8Array(COL.buffer).set(c, i * 4));
+  for (let cy = 0; cy < gh; cy++) {
+    const r = rows[cy] || '';
+    for (let cx = 0; cx < gw; cx++) {
+      const wxc = gx0 + cx * 16 + 8, wyc = gy0 + cy * 16 + 8;
+      const mx = Math.floor((wxc - grid.x0) / grid.cell), my = Math.floor((wyc - grid.y0) / grid.cell);
+      if (mx < 0 || my < 0 || mx >= grid.w || my >= grid.h || grid.f[my * grid.w + mx] !== 1) continue;
+      const ch = r[cx];
+      u[cy * gw + cx] = ch === '.' ? COL[0] : ch === ',' ? COL[1] : COL[2];
+    }
+  }
+  g2.putImageData(img, 0, 0);
+  geoPrev = { x0: gx0, y0: gy0, w: gw, h: gh, cv: cv2 };
+  draw();
+}
 function path(pts) { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(sx(p[0]), sy(p[1])) : ctx.moveTo(sx(p[0]), sy(p[1]))); }
 // draw() asks for one redraw on the next frame: a fast mouse sends far more moves than the screen shows frames
 let drawQ = 0;
@@ -1854,7 +1989,10 @@ function drawNow() {
   const dx = +$('cdx').value || 0, dy = +$('cdy').value || 0;
   for (const [tx, ty] of visTiles()) { const im = tile(tx, ty, level); if (im) ctx.drawImage(im, sx((tx - 20) * TILE + dx), sy((ty - 18) * TILE + dy), TILE * scale, TILE * scale); }
   if (grid) { ctx.save(); ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(gridImage(), sx(grid.x0), sy(grid.y0), grid.w * grid.cell * scale, grid.h * grid.cell * scale); ctx.restore(); }
+    ctx.drawImage(gridImage(), sx(grid.x0), sy(grid.y0), grid.w * grid.cell * scale, grid.h * grid.cell * scale);
+    // the geo mode: the geodata passability over the drawn area (green runs, blue seen-only, red wall)
+    if (geoPrev && geoOn()) ctx.drawImage(geoPrev.cv, sx(geoPrev.x0), sy(geoPrev.y0), geoPrev.w * 16 * scale, geoPrev.h * 16 * scale);
+    ctx.restore(); }
   if (zone) { ctx.setLineDash([8, 5]); ctx.lineWidth = 1.2; ctx.strokeStyle = '#c792ea'; path(zone.outer); ctx.closePath(); ctx.stroke();
     for (const h of zone.inner) { path(h); ctx.closePath(); ctx.stroke(); } ctx.setLineDash([]); }
   ctx.strokeStyle = '#5ee6ff'; ctx.lineWidth = 1.5; for (const s of strokes) { path(s); ctx.stroke(); }
@@ -1882,6 +2020,8 @@ function drawNow() {
     const lbl = r.name + ' · ' + r.min + ' · ' + r.mode; ctx.strokeText(lbl, sx(cxr) - 20, sy(cyr)); ctx.fillText(lbl, sx(cxr) - 20, sy(cyr)); });
   if (roomDraw) { ctx.setLineDash([6, 4]); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
     path(roomDraw.cursor ? [...roomDraw.pts, roomDraw.cursor] : roomDraw.pts); ctx.stroke(); ctx.setLineDash([]); }
+  if (areaDraw) { ctx.setLineDash([6, 4]); ctx.strokeStyle = '#41d6a5'; ctx.lineWidth = 2;
+    path(areaDraw.cursor ? [...areaDraw.pts, areaDraw.cursor] : areaDraw.pts); ctx.stroke(); ctx.setLineDash([]); }
   for (const p of spots) { const X = sx(p.x), Y = sy(p.y); ctx.fillStyle = '#c792ea'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
     ctx.beginPath(); for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5 - Math.PI / 2, rr = k % 2 ? 4 : 9;
       k ? ctx.lineTo(X + Math.cos(a) * rr, Y + Math.sin(a) * rr) : ctx.moveTo(X + Math.cos(a) * rr, Y + Math.sin(a) * rr); }
@@ -1921,7 +2061,7 @@ function finishRail() {
   } else if (d) toast('A rail needs at least 2 points');
   regen();
 }
-function setTool(t) { if (t !== 'room') roomDraw = null; if (t !== 'rail' && railDraw) finishRail();
+function setTool(t) { if (t !== 'room') roomDraw = null; if (t !== 'area') areaDraw = null; if (t !== 'rail' && railDraw) finishRail();
   tool = t; document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   const m = TOOLS[t]; $('toolName').innerHTML = icon(m[0]) + m[1]; $('toolHint').textContent = m[2];
   $('optBrush').style.display = t === 'brush' ? '' : 'none'; $('optFill').style.display = t === 'fill' ? '' : 'none'; layoutTop();
@@ -1944,6 +2084,21 @@ cv.addEventListener('mousedown', e => {
       roomDraw.pts.push([Math.round(p[0]), Math.round(p[1])]); draw(); return; }
     const hv = roomVertexAt(p); if (hv) { roomDrag = hv; selRoom = hv[0]; roomsUi(); return; }
     roomDraw = { pts: [[Math.round(p[0]), Math.round(p[1])]], cursor: null }; draw(); return;
+  }
+  if (tool === 'area') {
+    if (areaDraw) { if (areaDraw.pts.length >= 3 && dist(p, areaDraw.pts[0]) < 10 / scale) { closeArea(); return; }
+      areaDraw.pts.push([Math.round(p[0]), Math.round(p[1])]); draw(); return; }
+    // drawing over the bot's live geo view: that file is not to be edited - the click starts the
+    // character's own farm zone right here instead
+    if (/^geo_/i.test(fname)) {
+      const tg = curCharTag();
+      if (!tg) { toast('Pick the character on the panel first'); return; }
+      if (!startZoneFor(tg)) return;
+      areaDraw = { pts: [[Math.round(p[0]), Math.round(p[1])]], cursor: null };
+      draw();
+      return;
+    }
+    areaDraw = { pts: [[Math.round(p[0]), Math.round(p[1])]], cursor: null }; draw(); return;
   }
   if (tool === 'spot') { const k = spots.findIndex(q => Math.hypot(sx(q.x) - e.offsetX, sy(q.y) - e.offsetY) < 10);
     if (k >= 0) { ptDrag = { kind: 'spot', k }; return; }
@@ -1979,6 +2134,7 @@ window.addEventListener('mousemove', e => {
     else if (ptDrag.kind === 'rail') rails[ptDrag.i][ptDrag.j] = [X, Y];
     else unodes[ptDrag.k] = [X, Y]; }
   if (roomDraw) roomDraw.cursor = [wx(mouse[0]), wy(mouse[1])];
+  if (areaDraw) areaDraw.cursor = [wx(mouse[0]), wy(mouse[1])];
   if (railDraw) railDraw.cursor = [wx(mouse[0]), wy(mouse[1])];
   draw();
 });
@@ -2007,6 +2163,9 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Enter' && roomDraw) closeRoom();
   if (e.key === 'Escape' && roomDraw) { roomDraw = null; draw(); }
   if (e.key === 'Backspace' && roomDraw && roomDraw.pts.length > 1) { roomDraw.pts.pop(); draw(); e.preventDefault(); }
+  if (e.key === 'Enter' && areaDraw) closeArea();
+  if (e.key === 'Escape' && areaDraw) { areaDraw = null; draw(); }
+  if (e.key === 'Backspace' && areaDraw && areaDraw.pts.length > 1) { areaDraw.pts.pop(); draw(); e.preventDefault(); }
   if (e.key === 'Enter' && railDraw) finishRail();
   if (e.key === 'Escape' && railDraw) { railDraw = null; draw(); }
   if (e.key === 'Backspace' && railDraw && railDraw.pts.length > 1) { railDraw.pts.pop(); draw(); e.preventDefault(); }
@@ -2033,7 +2192,18 @@ $('scriptClose').onclick = () => $('scriptBox').style.display = 'none';
 $('scriptCopy').onclick = async () => { const t = $('scriptText'); try { await navigator.clipboard.writeText(t.value); } catch (e) { t.select(); document.execCommand('copy'); } toast('Script copied'); };
 // (no leave prompt inside the panel: an unsaved map is kept as a draft - see PvePanel below)
 // Rebuild: everything the paint needs at once - the empty margin cut off, the graph (nodes, links), the counts
-$('regen').onclick = () => { if (!grid) { regen(); return; } if (cfgDirty && gridTrim()) dirty(); regen(); };
+$('regen').onclick = () => { if (!grid) { regen(); return; } if (cfgDirty && gridTrim()) dirty(); regen(); geoPreview(); };
+$('zoneBtn').onclick = () => {
+  const tg = curCharTag();
+  if (!tg) { toast('Pick the character on the panel first'); return; }
+  startZoneFor(tg);
+};
+$('geoMode').onclick = () => {
+  cfg.geo = geoOn() ? '0' : '1';
+  if (geoOn() && !cv0('geo_slope')) cfg.geo_slope = '40';
+  dirty(); geoModeUi(); geoPreview();
+  toast(geoOn() ? 'Geo mode: the drawn Walk area is the farm boundary, the geodata moves the bot (saved with the map)' : 'Classic navgrid: the drawn cells are the passability, as before');
+};
 $('undo').onclick = undo;
 $('clearAll').onclick = clearAll;
 $('liveBtn').onclick = liveToggle;
@@ -2082,22 +2252,41 @@ function newMapPanel() {
   $('info').innerHTML = 'A new map: paint <b>Walk</b> cells with the brush, or turn on <b>Paint my run</b> and run round the spot by hand. Then <b>Rebuild</b> and <b>Save</b>.';
   draw(); postUp({ ev: 'opened', name: '', src: '' }); return true;
 }
-async function openFromPanel(name, src) {
-  if (cfgDirty && !confirm('The map on the screen has unsaved changes. Open ' + name + ' anyway?')) return false;
+async function openFromPanel(name, src, quiet) {
+  // quiet: a silent refresh of the very map on the screen (the geo window moved) - the view is kept
+  if (cfgDirty) {
+    if (quiet) return false;
+    if (!confirm('The map on the screen has unsaved changes. Open ' + name + ' anyway?')) return false;
+  }
   let t;
-  try { t = await pveText('/api/map?src=' + src + '&name=' + encodeURIComponent(name)); } catch (e) { toast('Not opened: ' + e.message); return false; }
-  if (t === null) { toast('No ' + name); return false; }
+  try { t = await pveText('/api/map?src=' + src + '&name=' + encodeURIComponent(name)); } catch (e) { if (!quiet) toast('Not opened: ' + e.message); return false; }
+  if (t === null) { if (!quiet) toast('No ' + name); return false; }
   const isGrid = /\.navgrid$/i.test(name);
+  const keep = quiet && fname === name.replace(/\.\w+$/, '') ? { ox, oy, scale } : null;
   if (isGrid) { grid = null; zone = null; strokes = []; }
   await load([new File([t], name, { type: 'text/plain' })]);
+  if (keep) { ox = keep.ox; oy = keep.oy; scale = keep.scale; draw(); }
   if (isGrid) {
     curSrc = src;
-    if (src === 'lib') { dirty(); toast(name + ' from Library\\Nav — Save puts a copy into PvePanel\\Nav (the old file stays as it is)'); }
+    if (quiet) {}
+    else if (src === 'lib') { dirty(); toast(name + ' from Library\\Nav — Save puts a copy into PvePanel\\Nav (the old file stays as it is)'); }
     else toast('Opened ' + name);
   } else if (src === 'zone') { curSrc = curSrc || ''; dirty(); toast('Zone ' + name + ' — paint it right, Rebuild, Save'); }
   else { dirty(); toast(name + ' added to the map'); }
   postUp({ ev: 'opened', name: isGrid ? name : '', src: curSrc });
+  geoModeUi();
+  if (isGrid && !/^geo_/i.test(name)) geoPreview();
   return true;
+}
+// Start on the panel with a drawn-but-unsaved zone: it saves itself as zone_<tag> and the panel binds it
+async function zoneSaveFor(tag) {
+  if (!grid) return '';
+  zoneForTag = '';
+  fname = 'zone_' + String(tag || '').replace(/[^A-Za-z0-9_-]/g, '_');
+  curSrc = 'own';
+  if (!geoOn()) { cfg.geo = '1'; if (!cv0('geo_slope')) cfg.geo_slope = '40'; geoModeUi(); }
+  const ok = await savePanel();
+  return ok ? fname + '.navgrid' : '';
 }
 async function openPanelDialog() {
   const box = $('openList'); box.innerHTML = '<div class="none">Loading…</div>'; $('openBox').style.display = 'grid';
@@ -2128,12 +2317,14 @@ async function openPanelDialog() {
   sec('Runs (.navtrace of Library\\Nav) — a guide line on the map', m.lib.filter(x => /\.navtrace$/i.test(x.name)), 'lib', 'Add');
   q.focus();
 }
-async function savePanel() {
+async function savePanel(asName) {
+  if (typeof asName !== 'string') asName = '';          // a button click hands the event in here
   if (!grid) { toast('Nothing to save: paint the map first'); return false; }
-  let name = curSrc === 'own' ? fname : '';
+  let name = asName || (curSrc === 'own' ? fname : '');
   if (!name) { name = prompt('Save the map as (into Library\\PvePanel\\Nav):', fname || 'MY_SPOT'); if (!name) return false; }
   name = name.trim().replace(/\.navgrid$/i, '').replace(/[^A-Za-z0-9 _.-]/g, '_').slice(0, 52);
   if (!name) return false;
+  if (/^geo_/i.test(name)) { toast('geo_* is the bot\'s live view — Save as… under another name (or Farm zone for a zone)'); return false; }
   if (curSrc !== 'own' || name !== fname) {
     try { const m = await pveJson('/api/maps'); if (m.own.some(x => x.name.toLowerCase() === (name + '.navgrid').toLowerCase()) && !confirm(name + '.navgrid is in PvePanel\\Nav already. Replace it?')) return false; } catch (e) {}
   }
@@ -2230,14 +2421,42 @@ async function draftOffer() {
   postUp({ ev: 'opened', name: d.src === 'own' && d.name ? d.name + '.navgrid' : '', src: curSrc });
 }
 // the panel page (pve.html) drives it
+// whose zone a header click draws: the character followed on the panel, else the one of the
+// geo_/zone_ file on the screen
+function curCharTag() {
+  if (pveFollow) return pveFollow.replace(/\.navlive$/i, '');
+  const m = /^(?:geo|zone)_(.+)$/i.exec(fname || '');
+  return m ? m[1] : '';
+}
+// one-click farm zone for the panel: a fresh map zone_<tag>, the Area tool armed; the closed
+// polygon saves itself and the panel binds it to the character with the geodata movement
+function startZoneFor(tag) {
+  if (!newMapPanel()) return false;
+  zoneForTag = String(tag || '').replace(/[^A-Za-z0-9_-]/g, '_');
+  fname = 'zone_' + zoneForTag;
+  $('fileName').textContent = fname + ' (farm zone)';
+  $('cell').value = 40;
+  cfg.geo = '1';                           // a farm zone IS the geo mode: the map says so itself (K geo)
+  if (!cv0('geo_slope')) cfg.geo_slope = '40';
+  geoModeUi();
+  setTool('area');
+  $('info').innerHTML = 'Click the corners of the farm zone of <b>' + zoneForTag + '</b>; <b>Enter</b> or the first corner closes it — it saves itself and the character farms it with the geodata movement. Esc cancels a corner run.';
+  toast('Draw the zone: click the corners, Enter closes it');
+  return true;
+}
 window.navApi = {
-  open: openFromPanel, newMap: newMapPanel, save: savePanel, dialog: openPanelDialog,
+  open: openFromPanel, newMap: newMapPanel, save: savePanel, dialog: openPanelDialog, zoneFor: startZoneFor, zoneSaveFor,
   dirty: () => cfgDirty, name: () => fname, src: () => curSrc,
   follow: tag => { pveFollow = tag ? tag + '.navlive' : ''; },
   live: liveSet, fit: () => { fit(); draw(); },
 };
 save = savePanel; openFiles = openPanelDialog;
-$('save').onclick = savePanel;
+$('save').onclick = () => savePanel();
+$('saveAs').onclick = () => {
+  if (!grid) { toast('Nothing to save: paint the map first'); return; }
+  const name = prompt('Save a copy as (into Library\\PvePanel\\Nav):', fname && !/^geo_/i.test(fname) ? fname + '_v2' : 'MY_SPOT');
+  if (name) savePanel(name);
+};
 $('open').onclick = openPanelDialog;
 $('liveBtn').onclick = () => liveSet(!liveOn);
 $('openClose').onclick = () => $('openBox').style.display = 'none';
