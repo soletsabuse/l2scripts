@@ -278,6 +278,7 @@ namespace PvePanel
             // reached zone cell stays walkable - the roam anchor below pulls him along it into the zone
             bool[]? corr = null;
             bool far = false, outsideZone = false;
+            var corridorNodes = new List<string>();
             int farX = 0, farY = 0;
             int ccx = Math.Min(w - 1, Math.Max(0, (x - x0) / Cell)), ccy = Math.Min(h - 1, Math.Max(0, (y - y0) / Cell));
             if (inside != null && !inside[ccy * w + ccx])
@@ -323,9 +324,18 @@ namespace PvePanel
                 else
                 {
                     corr = new bool[w * h];
+                    // stepping-stone nodes every ~1.4k along the corridor: its long straight runs have
+                    // no corners, so the nav graph had no nodes there and its links (max 2500) could
+                    // not bridge them - the route "failed" and the bot clicked straight into the red
+                    int since = 999;
                     for (int c2 = target; c2 >= 0; c2 = par[c2])
                     {
                         int cy2 = c2 / w, cx2 = c2 - cy2 * w;
+                        if (++since >= 90)
+                        {
+                            since = 0;
+                            corridorNodes.Add("N " + (x0 + cx2 * Cell + Cell / 2) + " " + (y0 + cy2 * Cell + Cell / 2));
+                        }
                         for (int dy = -2; dy <= 2; dy++)
                             for (int dx = -2; dx <= 2; dx++)
                             {
@@ -371,6 +381,7 @@ namespace PvePanel
                 foreach (var ln in B.Extras) sb.Append(ln).Append("\r\n");   // teleport, rooms, spots, safe, rails, nodes
             if (outsideZone)
                 sb.Append("K geo_out 1\r\n");   // travelling: the bot takes NO new targets out here
+            foreach (var nl in corridorNodes) sb.Append(nl).Append("\r\n");
             if (far)
             {
                 sb.Append("K geo_far 1\r\n");

@@ -4745,6 +4745,14 @@ begin
       Say('[Return]', 'The spot not reached - farming from here', 128);
       break;
     end;
+    // a barren leg usually means the window's corridor is stale / torn: a FRESH window cut from
+    // where he actually stands re-plans the whole picture (the old one kept him at a red edge)
+    if (Barren > 0) and EffGeo() then begin
+      Say('[Return]', 'No headway - a fresh window from here', 0);
+      GeoSeq := '';
+      GeoLoadedSeq := '';
+      NavStepReset();
+    end;
     LastD := D;
     PDelay(1000);
   end;
