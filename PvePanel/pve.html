@@ -350,6 +350,7 @@
     <div id="winList"></div>
     <button class="nav" data-page="fight"><svg class="i" viewBox="0 0 24 24"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/></svg>Fight<span class="n" id="nRules"></span></button>
     <button class="nav" data-page="farmtype"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Farm type<span class="n" id="nFarm"></span></button>
+    <button class="nav" data-page="flows"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="4" width="8" height="6" rx="1.5"/><rect x="14" y="14" width="8" height="6" rx="1.5"/><path d="M10 7h7v7"/></svg>Flows<span class="n" id="nFlow"></span></button>
     <button class="nav" data-page="mobs"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>Targets<span class="n" id="nMobs"></span></button>
     <button class="nav" data-page="map"><svg class="i" viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Map</button>
     <button class="nav" data-page="buffs"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>Buffs &amp; shop</button>
@@ -425,6 +426,7 @@
             <div class="f"><label>Gather</label><div class="row"><input type="number" id="pullSize" min="1" max="99" style="width:60px"><span class="muted">mobs, then fight · in a room: the whole room</span></div></div>
             <div class="f"><label>Swap target</label><div class="row"><input type="number" id="pullSwap" min="300" max="10000" step="100" style="width:72px"><span class="muted">ms — the splash and the vamp walk over the pile</span></div></div>
             <div class="f"><label>On the move</label><label class="ck" title="never stand while gathering: run at the pile, bending round the chasers"><input type="checkbox" id="pullMove"> pull on the move</label></div>
+            <div class="f"><label>Behind a corner</label><label class="ck" title="the pack is gathered - now run behind a corner within 1200 and let the pile bunch up there out of the archers' sight; the fight starts in one tight pile. No corner around - fought in place"><input type="checkbox" data-k="corner"> lead the pack behind a corner first</label></div>
             <div class="f"><label>Smart pull</label><label class="ck" title="the next mob to pull is weighed by the free mobs round it ÷ the distance: the run goes pile to pile, lone stragglers go last, and the gather ends near the next pile. Off = just the nearest mob (zigzags)"><input type="checkbox" id="pullSmart"> run pile to pile, stragglers last</label></div>
             <div class="f"><label>Next pack early</label><div class="row"><input type="number" id="pullRestart" min="0" max="99" style="width:56px"><span class="muted">mobs left → gather on, they come along · 0 = off</span></div><div class="h">no dead pause between packs: the leftovers chase us and die in the new pile. Mind: the between-packs rules (btw+) fire only when NOBODY is on us</div></div>
             <div class="f"><label>Mass taunt</label><div class="row"><span class="ico" id="massIco">S</span><div class="pick" id="massPick" style="width:240px"><input id="massName" placeholder="extra mass aggro: name or ID… (0 = off)" autocomplete="off"><div class="list"></div></div></div><div class="h">a second, bigger AoE aggro cast during the gather when enough free mobs stand round me — a few piles grabbed in one go</div></div>
@@ -440,6 +442,31 @@
             <div class="empty" id="roomsEmpty" hidden>The map has no rooms yet — draw them in the editor (tool Room) and Save; the bot reports them here live</div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- ===== flows: the state machine over the farm, drawn as a schema ===== -->
+    <section class="page" id="pgFlows" data-page="flows" hidden>
+      <div class="ph"><h2>Flows</h2><span class="sub">custom modes with NO code: states made of ready primitives + transitions ("a stranger near → hide at spot 1"); the running state glows on the schema</span></div>
+      <div style="display:grid; grid-template-columns: 300px 1fr 330px; gap: 12px; min-height: 0; flex: 1">
+        <div class="card scroll">
+          <h3>Flow of this character</h3>
+          <select id="flowSel" style="width:100%"></select>
+          <div class="mapstat" id="flowStat" style="margin-top:8px">—</div>
+          <div class="row" style="margin-top:10px"><button id="flowNew" class="ghost">+ New flow</button><button id="flowDel" class="ghost danger">Delete</button></div>
+          <h3 style="margin-top:14px">Add to the schema</h3>
+          <div class="row"><button id="flowAddState">+ State</button></div>
+          <div class="hint" style="margin-top:10px; line-height:1.7">A STATE is a set of ready primitives (farm mode, spot, corner, pause…) applied while the bot sits in it. A TRANSITION fires on its condition and moves the bot to another state. Drag the boxes; click one to edit. Every change saves itself — the bots re-read the flow within 3 s.</div>
+          <h3 style="margin-top:14px">AI / outside control</h3>
+          <div class="hint" style="line-height:1.7">Read the bot: <b class="mono">GET /api/file?name=&lt;char&gt;.pve.json</b> (players, mobs, hp, flow state).<br>
+          Command it: <b class="mono">PUT /api/ctl?char=&lt;char&gt;</b>, body = <b class="mono">goto &lt;state&gt;</b> · <b class="mono">spot &lt;k&gt;</b> · <b class="mono">say &lt;text&gt;</b> · <b class="mono">run 0|1</b>. The answer lands in the json ("ctl").<br>
+          MCP server for an LLM: <b class="mono">PvePanel\mcp\</b> (see its README).</div>
+        </div>
+        <div class="card" style="display:flex; flex-direction:column; min-height:0; padding:8px">
+          <svg id="flowSvg" style="flex:1; min-height:0; width:100%; cursor:default"></svg>
+          <div class="empty" id="flowEmpty" hidden>No flow picked — choose or create one on the left; «— no flow —» keeps the plain farm</div>
+        </div>
+        <div class="card scroll" id="flowEd"><div class="dim">Click a state on the schema to edit it</div></div>
       </div>
     </section>
 
@@ -716,7 +743,7 @@ const DEF = { run: '0', run_id: '', grid: '', grid_ver: '', spam_ms: 100, target
   h_run: '50 700 n 220 120', h_focus: 50, geo: 0, geo_slope: 40,
   farm: 'solo', pull_skill: 286, pull_range: 550, pull_size: 10, pull_swap: 1200, pull_move: 0,
   pull_smart: 1, pull_restart: 1, pull_mass: 0, pull_mass_r: 600, pull_mass_min: 4,
-  room_order: 'auto', room_wait: '2 6', room_players: 1, room_look: 60, town_wait: '4 8', preset: '' };
+  room_order: 'auto', room_wait: '2 6', room_players: 1, room_look: 60, town_wait: '4 8', preset: '', flow: '', corner: 0 };
 const KEYS = Object.keys(DEF);
 function defaultCfg() { return { ...DEF, rebuff_bypass: [], noalert: [], supply: [], rules: [], mobs: [] }; }
 function newRule(p) {
@@ -825,16 +852,20 @@ function renderSave() {
 
 // ===== the characters and their files =====
 // preset / location files live next to the char files: preset-<name>.pve, loc-<name>.pve, defaults.pve
-const SPECIAL = t => t === 'defaults' || t === 'ways' || t === 'friends' || t === 'sniff' || /^(preset|loc)-/i.test(t);
+const SPECIAL = t => t === 'defaults' || t === 'ways' || t === 'friends' || t === 'sniff' || /^(preset|loc|flow)-/i.test(t);
 let presetFiles = { p: [], l: [] };
+let flowFiles = [];
 async function pollList() {
   let list; try { list = await apiJson('/api/list'); } catch (e) { return; }
-  const seen = new Set(), pf = { p: [], l: [] };
+  const seen = new Set(), pf = { p: [], l: [] }, ff = [];
   for (const f of list) {
     const m = /^(.+)\.pve(\.json)?$/i.exec(f.name); if (!m) continue;
     const t = m[1];
     if (SPECIAL(t)) {
-      if (!m[2]) { const pm = /^(preset|loc)-(.+)$/i.exec(t); if (pm) pf[pm[1].toLowerCase() === 'preset' ? 'p' : 'l'].push(pm[2]); }
+      if (!m[2]) {
+        const pm = /^(preset|loc)-(.+)$/i.exec(t); if (pm) pf[pm[1].toLowerCase() === 'preset' ? 'p' : 'l'].push(pm[2]);
+        const fm = /^flow-(.+)$/i.exec(t); if (fm) ff.push(fm[1]);
+      }
       continue;
     }
     seen.add(t);
@@ -844,6 +875,8 @@ async function pollList() {
   for (const t of Object.keys(chars)) if (!seen.has(t)) delete chars[t];
   if (JSON.stringify(pf) !== JSON.stringify(presetFiles)) { presetFiles = pf; renderPresetBar(); if (page === 'presets') renderPresets(); }
   else presetFiles = pf;
+  if (JSON.stringify(ff) !== JSON.stringify(flowFiles)) { flowFiles = ff; if (page === 'flows') renderFlows(); }
+  else flowFiles = ff;
   renderChars();
   if (!cur || !chars[cur]) { const want = store.get('char'); const tags = Object.keys(chars); if (tags.length) await pickChar(chars[want] ? want : tags[0]); }
 }
@@ -967,6 +1000,7 @@ async function pollState() {
     if (page === 'map') renderMapSide();
     if (page === 'tools') renderTools();
     if (page === 'farmtype') renderRoomsLive();
+    if (page === 'flows') renderFlows();
   }
 }
 // the settings changed outside (another window): taken when nothing waits to be saved here
@@ -1082,6 +1116,7 @@ function renderPage() {
   else if (page === 'alerts') renderAlerts();
   else if (page === 'presets') renderPresets();
   else if (page === 'tools') renderTools();
+  else if (page === 'flows') renderFlows();
   else if (page === 'log') renderLog();
 }
 function renderAll() { renderTop(); renderSave(); renderPresetBar(); renderPage(); }
@@ -2031,9 +2066,236 @@ function renderAlerts() {
   a.onchange = b.onchange = () => { const x = Math.max(0, num(a.value, 700)), y = Math.max(x, num(b.value, 1500)); cfg.pvp_delay = Math.round(x) + ' ' + Math.round(y); scheduleSave(); };
 }
 
+// ===================== FLOWS (cfg\flow-<name>.pve): the state machine, drawn and edited here =====================
+// the catalog of the engine's primitives - the user builds modes from these, NO code
+const FLOW_DO = {
+  farm: { a: 'solo | pack | rooms', d: 'the farm mode while in this state' },
+  corner: { a: '0 | 1', d: 'the gathered pack is led behind a corner first' },
+  pause: { a: '', d: 'stand by: no farm (mobs hitting us are still fought, alerts stay on)' },
+  spot: { a: 'k', d: "farm round the map's F-spot #k (0-based); the roam re-aims at it" },
+  radius: { a: 'units', d: "targets only this close to the state's spot" },
+  pull_size: { a: 'n', d: 'gather this many mobs in this state' },
+  roam: { a: '0 | 1', d: 'walk the spots when idle (overrides the Map page)' },
+  say: { a: 'text', d: 'a line into the log on entering the state' },
+  alert: { a: 'text', d: 'an alert (sound + blink) on entering the state' },
+};
+const FLOW_ON = {
+  players: { a: 'dist', d: 'a stranger (not party, not friends) closer than dist' },
+  noplayers: { a: 'dist sec', d: 'no strangers within dist for sec seconds' },
+  time: { a: 'sec', d: 'this long in the state' },
+  hp_below: { a: 'pct', d: 'my HP under pct %' },
+  cleared: { a: 'sec', d: 'no takeable mobs around for sec seconds' },
+  kills: { a: 'n', d: 'n mobs killed since entering' },
+  pm: { a: '', d: 'a private message came while in this state' },
+  always: { a: '', d: 'fires at once (the state just runs its do= lines)' },
+};
+let curFlow = null, curFlowName = '', flowSelSt = -1, flowSaveT = 0, flowDrag = null;
+function sv(tag, a, ...kids) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  if (a) for (const [k, v] of Object.entries(a)) { if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v); }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+}
+function flowParse(text) {
+  const f = { name: '', start: '', states: [], trans: [] };
+  let k = -1;
+  const pend = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const s = raw.trim(); if (!s || s[0] === '#') continue;
+    const p = s.indexOf('='); if (p < 1) continue;
+    const key = s.slice(0, p).trim().toLowerCase(), v = s.slice(p + 1).trim();
+    if (key === 'flow') f.name = v;
+    else if (key === 'start') f.start = v;
+    else if (key === 'state') { f.states.push({ id: v, do: [], x: 0, y: 0 }); k = f.states.length - 1; }
+    else if (key === 'do' && k >= 0) f.states[k].do.push(v);
+    else if (key === 'on' && k >= 0) { const m = v.split(' -> '); if (m.length === 2) pend.push({ from: k, cond: m[0].trim(), toId: m[1].trim() }); }
+    else if (key === 'pos') { const m = v.split(/\s+/); const st = f.states.find(x => x.id === m[0]); if (st) { st.x = num(m[1], 0); st.y = num(m[2], 0); } }
+  }
+  for (const t of pend) { const to = f.states.findIndex(x => x.id === t.toId); if (to >= 0) f.trans.push({ from: t.from, cond: t.cond, to }); }
+  // boxes never placed: a simple left-to-right spread from the start
+  let auto = 0;
+  for (const st of f.states) if (!st.x && !st.y) { st.x = 70 + (auto % 4) * 230; st.y = 60 + Math.floor(auto / 4) * 140; auto++; }
+  return f;
+}
+function flowText(f) {
+  const L = ['# flow "' + (f.name || curFlowName) + '" - the panel\'s Flows page draws and edits this', 'flow=' + (f.name || curFlowName), 'start=' + f.start];
+  f.states.forEach((st, i) => {
+    L.push('', 'state=' + st.id);
+    for (const d of st.do) L.push('do=' + d);
+    for (const t of f.trans) if (t.from === i && f.states[t.to]) L.push('on=' + t.cond + ' -> ' + f.states[t.to].id);
+  });
+  L.push('');
+  for (const st of f.states) L.push('pos=' + st.id + ' ' + Math.round(st.x) + ' ' + Math.round(st.y));
+  return L.join('\r\n') + '\r\n';
+}
+async function loadFlow(name) {
+  curFlow = null; curFlowName = name; flowSelSt = -1;
+  if (!name) { drawFlow(); flowEdRender(); return; }
+  try {
+    const r = await apiGet('/api/file?name=' + encodeURIComponent('flow-' + name + '.pve'));
+    if (r.status !== 204) curFlow = flowParse(await r.text());
+  } catch (e) {}
+  if (!curFlow) curFlow = { name, start: '', states: [], trans: [] };
+  drawFlow(); flowEdRender();
+}
+function flowSave() {
+  clearTimeout(flowSaveT);
+  flowSaveT = setTimeout(async () => {
+    if (!curFlow || !curFlowName) return;
+    try {
+      const r = await fetch('/api/file?name=' + encodeURIComponent('flow-' + curFlowName + '.pve'), { method: 'PUT', headers: HDR, body: flowText(curFlow) });
+      if (!r.ok) throw new Error(await r.text());
+    } catch (e) { toast('Flow not saved: ' + e.message); }
+  }, 500);
+}
+function drawFlow() {
+  const svg = $('flowSvg'); if (!svg) return;
+  svg.textContent = '';
+  $('flowEmpty').hidden = !!curFlow;
+  if (!curFlow) return;
+  const f = curFlow, s = ST(), liveSt = s && s.flow && s.flow.file === curFlowName ? s.flow.state : '';
+  svg.append(sv('defs', null, sv('marker', { id: 'arr', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+    sv('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#5a7da8' }))));
+  const W = 190, HH = 30, LH = 14;
+  const box = st => ({ w: W, h: HH + st.do.length * LH + 6 });
+  // edges first (under the boxes)
+  f.trans.forEach((t, ti) => {
+    const A = f.states[t.from], B = f.states[t.to]; if (!A || !B) return;
+    const a = box(A), b = box(B);
+    let x1 = A.x + a.w / 2, y1 = A.y + a.h / 2, x2 = B.x + b.w / 2, y2 = B.y + b.h / 2, lx, ly, d;
+    if (t.from === t.to) {
+      d = 'M ' + (A.x + a.w - 20) + ' ' + A.y + ' C ' + (A.x + a.w + 50) + ' ' + (A.y - 45) + ' ' + (A.x + a.w - 90) + ' ' + (A.y - 45) + ' ' + (A.x + a.w - 70) + ' ' + A.y;
+      lx = A.x + a.w - 30; ly = A.y - 38;
+    } else {
+      const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1;
+      x1 += dx / L * (a.w / 2 - 8) * (Math.abs(dx) > Math.abs(dy) ? 1 : 0) + dy / L * 0;
+      // the line leaves / enters at the rect border, bowed a little so two-way pairs do not overlap
+      const ox = -dy / L * 18, oy = dx / L * 18, mx = (A.x + a.w / 2 + B.x + b.w / 2) / 2 + ox, my = (A.y + a.h / 2 + B.y + b.h / 2) / 2 + oy;
+      const p1 = edgePt(A, a, mx, my), p2 = edgePt(B, b, mx, my);
+      d = 'M ' + p1.x + ' ' + p1.y + ' Q ' + mx + ' ' + my + ' ' + p2.x + ' ' + p2.y;
+      lx = mx; ly = my - 4;
+    }
+    svg.append(sv('path', { d, fill: 'none', stroke: '#3c5578', 'stroke-width': 1.6, 'marker-end': 'url(#arr)' }));
+    svg.append(sv('text', { x: lx, y: ly, fill: '#8fb4e3', 'font-size': 11, 'text-anchor': 'middle', style: 'cursor:pointer', onclick: () => { flowSelSt = t.from; flowEdRender(); } }, t.cond));
+  });
+  function edgePt(S, bb, tx, ty) {
+    const cx = S.x + bb.w / 2, cy = S.y + bb.h / 2, dx = tx - cx, dy = ty - cy;
+    const sx = dx !== 0 ? (bb.w / 2) / Math.abs(dx) : 1e9, sy = dy !== 0 ? (bb.h / 2) / Math.abs(dy) : 1e9, t = Math.min(sx, sy);
+    return { x: cx + dx * t, y: cy + dy * t };
+  }
+  // the boxes
+  f.states.forEach((st, i) => {
+    const bb = box(st), act = st.id === liveSt, sel = i === flowSelSt, start = st.id === curFlow.start;
+    const g = sv('g', { transform: 'translate(' + st.x + ',' + st.y + ')', style: 'cursor:grab',
+      onmousedown: e => { flowDrag = { i, dx: e.offsetX - st.x, dy: e.offsetY - st.y, moved: false }; e.preventDefault(); },
+      onclick: () => { if (flowDrag && flowDrag.moved) return; flowSelSt = i; drawFlow(); flowEdRender(); } });
+    g.append(sv('rect', { width: bb.w, height: bb.h, rx: 10, fill: act ? '#14314f' : '#131a26',
+      stroke: act ? '#5aa9ff' : sel ? '#8fb4e3' : '#2a3850', 'stroke-width': act ? 2.4 : sel ? 2 : 1.2 }));
+    if (act) g.append(sv('rect', { width: bb.w, height: bb.h, rx: 10, fill: 'none', stroke: '#5aa9ff', 'stroke-width': 6, opacity: .18 }));
+    g.append(sv('text', { x: 12, y: 19, fill: act ? '#bcdcff' : '#dfe8f5', 'font-size': 13, 'font-weight': 700 },
+      (start ? '▶ ' : '') + st.id + (act && s.flow ? ' · ' + s.flow.secs + 's' : '')));
+    st.do.forEach((d, j) => g.append(sv('text', { x: 12, y: HH + 8 + j * LH, fill: '#9aa7b8', 'font-size': 11 }, d)));
+    svg.append(g);
+  });
+}
+document.addEventListener('mousemove', e => {
+  if (!flowDrag || !curFlow) return;
+  const svg = $('flowSvg'), r = svg.getBoundingClientRect();
+  const st = curFlow.states[flowDrag.i]; if (!st) return;
+  st.x = Math.max(4, e.clientX - r.left - flowDrag.dx + 0); st.y = Math.max(4, e.clientY - r.top - flowDrag.dy);
+  flowDrag.moved = true; drawFlow();
+});
+document.addEventListener('mouseup', () => { if (flowDrag) { if (flowDrag.moved) flowSave(); setTimeout(() => flowDrag = null, 0); } });
+function flowEdRender() {
+  const ed = $('flowEd'); if (!ed) return;
+  ed.textContent = '';
+  const f = curFlow, i = flowSelSt, st = f && f.states[i];
+  if (!st) { ed.append(el('div', { class: 'dim', text: f ? 'Click a state on the schema to edit it' : 'No flow picked' })); return; }
+  const ch = () => { flowSave(); drawFlow(); };
+  ed.append(el('h3', null, 'State ', el('b', { text: st.id })));
+  const idIn = el('input', { value: st.id, style: 'width:100%' });
+  idIn.onchange = () => { const n = idIn.value.trim().replace(/[^A-Za-z0-9_-]+/g, '_'); if (!n) return;
+    if (curFlow.start === st.id) curFlow.start = n; st.id = n; ch(); flowEdRender(); };
+  ed.append(el('div', { class: 'f' }, el('label', { text: 'Name' }), idIn));
+  const sb = el('button', { class: curFlow.start === st.id ? '' : 'ghost', text: curFlow.start === st.id ? '▶ the start state' : 'Make it the start', onclick: () => { curFlow.start = st.id; ch(); flowEdRender(); } });
+  ed.append(el('div', { class: 'row', style: 'margin:4px 0 10px' }, sb,
+    el('button', { class: 'ghost danger', text: 'Delete state', onclick: () => {
+      curFlow.trans = curFlow.trans.filter(t => t.from !== i && t.to !== i).map(t => ({ from: t.from - (t.from > i ? 1 : 0), cond: t.cond, to: t.to - (t.to > i ? 1 : 0) }));
+      curFlow.states.splice(i, 1); flowSelSt = -1; ch(); flowEdRender(); } })));
+  ed.append(el('h3', { text: 'Does (while in it)' }));
+  st.do.forEach((d, j) => {
+    const verb = (d.split(' ')[0] || '').toLowerCase(), args = d.slice(verb.length + 1);
+    const vs = el('select', null, ...Object.keys(FLOW_DO).map(k => el('option', { value: k, text: k, selected: k === verb })));
+    const ai = el('input', { value: args, placeholder: FLOW_DO[verb] ? FLOW_DO[verb].a : '', style: 'flex:1; min-width:60px', title: FLOW_DO[verb] ? FLOW_DO[verb].d : '' });
+    const upd = () => { st.do[j] = (vs.value + ' ' + ai.value.trim()).trim(); ch(); };
+    vs.onchange = () => { ai.placeholder = FLOW_DO[vs.value].a; ai.title = FLOW_DO[vs.value].d; upd(); };
+    ai.onchange = upd;
+    ed.append(el('div', { class: 'row', style: 'margin-bottom:4px' }, vs, ai,
+      el('button', { class: 'icon ghost danger', text: '✕', onclick: () => { st.do.splice(j, 1); ch(); flowEdRender(); } })));
+  });
+  ed.append(el('div', { class: 'row', style: 'margin-bottom:10px' }, el('button', { class: 'ghost', text: '+ action', onclick: () => { st.do.push('farm pack'); ch(); flowEdRender(); } })));
+  ed.append(el('h3', { text: 'Goes to (on the condition)' }));
+  curFlow.trans.forEach((t, ti) => {
+    if (t.from !== i) return;
+    const cw = (t.cond.split(' ')[0] || '').toLowerCase(), ca = t.cond.slice(cw.length + 1);
+    const cs = el('select', null, ...Object.keys(FLOW_ON).map(k => el('option', { value: k, text: k, selected: k === cw })));
+    const ci = el('input', { value: ca, placeholder: FLOW_ON[cw] ? FLOW_ON[cw].a : '', style: 'width:84px', title: FLOW_ON[cw] ? FLOW_ON[cw].d : '' });
+    const ts = el('select', { style: 'flex:1; min-width:80px' }, ...curFlow.states.map((x, xi) => el('option', { value: xi, text: '→ ' + x.id, selected: xi === t.to })));
+    const upd = () => { t.cond = (cs.value + ' ' + ci.value.trim()).trim(); t.to = +ts.value; ch(); };
+    cs.onchange = () => { ci.placeholder = FLOW_ON[cs.value].a; ci.title = FLOW_ON[cs.value].d; upd(); };
+    ci.onchange = upd; ts.onchange = upd;
+    ed.append(el('div', { class: 'row', style: 'margin-bottom:4px' }, cs, ci, ts,
+      el('button', { class: 'icon ghost danger', text: '✕', onclick: () => { curFlow.trans.splice(ti, 1); ch(); flowEdRender(); } })));
+  });
+  ed.append(el('div', { class: 'row' }, el('button', { class: 'ghost', text: '+ transition', onclick: () => {
+    curFlow.trans.push({ from: i, cond: 'time 60', to: i }); ch(); flowEdRender(); } })));
+}
+let flowSelSig = '';
+function renderFlows() {
+  const sel = $('flowSel'); if (!sel) return;
+  const name = (cfg.flow || '').trim();
+  const sig = JSON.stringify([name, flowFiles, curFlowName]);
+  if (flowSelSig !== sig && document.activeElement !== sel) {
+    flowSelSig = sig;
+    sel.textContent = '';
+    sel.append(el('option', { value: '', text: '— no flow: the plain farm —' }));
+    for (const n of [...flowFiles].sort((a, b) => a.localeCompare(b))) sel.append(el('option', { value: n, text: n }));
+    if (name && !flowFiles.includes(name)) sel.append(el('option', { value: name, text: name + ' (missing!)' }));
+    sel.value = name;
+    sel.onchange = () => { cfg.flow = sel.value; scheduleSave(); loadFlow(sel.value); renderFlows(); };
+  }
+  if (curFlowName !== name) loadFlow(name); else drawFlow();
+  const s = ST(), fl = s && s.flow;
+  $('flowStat').className = 'mapstat ' + (fl ? 'ok' : '');
+  $('flowStat').textContent = !live() ? 'the bot is off' : fl ? 'in "' + fl.state + '" for ' + fl.secs + ' s' + (fl.last ? ' · last: ' + fl.last : '') : name ? 'the bot has not loaded the flow yet (restart pve.txt?)' : 'no flow - the plain farm';
+  $('flowNew').onclick = async () => {
+    const n = slug(prompt('New flow name:', '') || ''); if (!n) return;
+    curFlowName = n;
+    curFlow = { name: n, start: 'farm', states: [{ id: 'farm', do: ['farm pack'], x: 80, y: 80 }], trans: [] };
+    try { await fetch('/api/file?name=' + encodeURIComponent('flow-' + n + '.pve'), { method: 'PUT', headers: HDR, body: flowText(curFlow) }); } catch (e) {}
+    if (!flowFiles.includes(n)) flowFiles.push(n);
+    cfg.flow = n; scheduleSave(); flowSelSig = ''; flowSelSt = 0; renderFlows(); flowEdRender();
+    toast('Flow ' + n + ' born and bound to ' + charLabel(cur));
+  };
+  $('flowDel').onclick = async () => {
+    if (!curFlowName || !confirm('Delete flow ' + curFlowName + '? Characters with it fall back to the plain farm.')) return;
+    try { await fetch('/api/file/delete?name=' + encodeURIComponent('flow-' + curFlowName + '.pve'), { method: 'PUT', headers: HDR }); } catch (e) {}
+    flowFiles = flowFiles.filter(x => x !== curFlowName);
+    if (cfg.flow === curFlowName) { cfg.flow = ''; scheduleSave(); }
+    curFlow = null; curFlowName = ''; flowSelSig = ''; renderFlows(); flowEdRender();
+  };
+  $('flowAddState').onclick = () => {
+    if (!curFlow) { toast('Pick or create a flow first'); return; }
+    let n = 1; while (curFlow.states.some(x => x.id === 'state' + n)) n++;
+    curFlow.states.push({ id: 'state' + n, do: [], x: 80 + (curFlow.states.length % 4) * 230, y: 80 + Math.floor(curFlow.states.length / 4) * 150 });
+    if (!curFlow.start) curFlow.start = curFlow.states[0].id;
+    flowSelSt = curFlow.states.length - 1; flowSave(); drawFlow(); flowEdRender();
+  };
+}
+
 // ===================== PRESETS (preset-<name>.pve / loc-<name>.pve / defaults.pve) =====================
 // a preset file holds a full settings snapshot; applying copies only its part over the character
-const LOC_KEYS = ['grid', 'grid_ver', 'town_wait', 'death', 'roam', 'roam_wait', 'radius', 'geo', 'geo_slope'];
+const LOC_KEYS = ['grid', 'grid_ver', 'town_wait', 'death', 'roam', 'roam_wait', 'radius', 'geo', 'geo_slope', 'flow'];
 const OWN_KEYS = ['run', 'run_id', 'profile', 'debug', 'h_focus', 'player_alert', 'champ_alert', 'pm_alert', 'chat_alert', 'preset'];   // never travel with a preset
 const PRESET_KEYS = KEYS.filter(k => !LOC_KEYS.includes(k) && !OWN_KEYS.includes(k));
 const slug = s => String(s || '').trim().replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30);

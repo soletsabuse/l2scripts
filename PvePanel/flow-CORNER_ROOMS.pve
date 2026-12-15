@@ -1,0 +1,18 @@
+# flow "CORNER_ROOMS" - rooms behind the corner; a stranger near -> hide at spot 1 until he leaves
+flow=CORNER_ROOMS
+start=farm
+
+state=farm
+do=farm rooms
+do=corner 1
+on=players 1500 -> hide
+
+state=hide
+do=farm solo
+do=spot 1
+do=radius 1500
+do=say a stranger is near - farming the far spot
+on=noplayers 1500 90 -> farm
+
+pos=farm 80 110
+pos=hide 360 110

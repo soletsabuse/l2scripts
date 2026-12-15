@@ -421,6 +421,34 @@ var
   LastChatCheck: cardinal;
   FriendsRaw, FriendsCsv: string;           // friends.pve (one nick per line, GLOBAL for all characters): raw text / ",nick," lower case
   FriendsAt: cardinal;
+  PmCount: integer;                         // incoming PMs seen this run (the flow condition "pm")
+
+  // ---------- flow: the state machine over the farm (cfg\flow-<name>.pve) ----------
+  CfFlow: string;                           // flow=<name> of the char ('' = the plain farm, everything as before)
+  FlowFile, FlowRaw: string;                // the loaded file name / its raw text (re-read when it changes)
+  FlowName, FlowStart: string;
+  FlowStN, FlowTrN: integer;
+  FlowStId: array[0..31] of string;         // state ids
+  FlowStDo: array[0..31] of string;         // the do= lines of a state, glued with '|'
+  FlowTrFrom, FlowTrTo: array[0..63] of integer;
+  FlowTrCond: array[0..63] of string;       // 'players 1500', 'time 300', 'always'...
+  FlowCur: integer;                         // the state we are in (-1 = no flow)
+  FlowEnterAt, FlowChkAt, FlowReadAt: cardinal;
+  FlowKills0, FlowPm0: integer;             // Kills / PmCount at the state's door (kills / pm conditions)
+  FlowNoPlSince, FlowClearSince: cardinal;  // the noplayers / cleared timers
+  FlowLastWhy: string;                      // the last transition, for the panel's schema
+  // the state's overrides ("as the settings" when unset) - the do= lines fill them on enter
+  FlowFarm: string;
+  FlowPause: boolean;
+  FlowCorner, FlowRoam, FlowSpot: integer;  // -1 = as the settings
+  FlowPullSize, FlowRadius: integer;        // 0 = as the settings
+  FlowAncX, FlowAncY: integer;              // the state's spot (radius counts from it)
+  CfCorner: boolean;                        // corner=1 (Farm type): the gathered pack is led behind a corner first
+
+  // ---------- ctl: an outside controller / the AI (cfg\<tag>.cmd -> the "ctl" block of the state json) ----------
+  CtlSeq, CtlPend, CtlMsg: string;
+  CtlOk: boolean;
+  CtlChkAt: cardinal;
   AlertTxt: string;
 
   // ---------- our log for the page ----------
@@ -974,6 +1002,34 @@ begin
   SniffTxt := '';
   SniffSeenAt := 0;
   SniffChkAt := 0;
+  PmCount := 0;
+  CfFlow := '';
+  FlowFile := '';
+  FlowRaw := '';
+  FlowName := '';
+  FlowStart := '';
+  FlowStN := 0;
+  FlowTrN := 0;
+  FlowCur := -1;
+  FlowEnterAt := 0;
+  FlowChkAt := 0;
+  FlowReadAt := 0;
+  FlowLastWhy := '';
+  FlowFarm := '';
+  FlowPause := false;
+  FlowCorner := -1;
+  FlowRoam := -1;
+  FlowSpot := -1;
+  FlowPullSize := 0;
+  FlowRadius := 0;
+  FlowAncX := 0;
+  FlowAncY := 0;
+  CfCorner := false;
+  CtlSeq := '';
+  CtlPend := '';
+  CtlMsg := '';
+  CtlOk := true;
+  CtlChkAt := 0;
   CfPvp := false;
   CfDebug := false;
   CfRoamWaitMin := 3000;
@@ -1300,6 +1356,8 @@ begin
     end
     else if K = 'pull_mass_r' then CfPullMassR := Clamp(StrToIntDef(V, 600), 100, 2000)
     else if K = 'pull_mass_min' then CfPullMassMin := Clamp(StrToIntDef(V, 4), 2, 99)
+    else if K = 'corner' then CfCorner := V = '1'
+    else if K = 'flow' then CfFlow := V
     else if K = 'town_wait' then begin                 // "min max" seconds in town after the revive
       CfTownWaitMin := Clamp(FInt(V, 0, ' ', 4), 0, 3600);
       CfTownWaitMax := Clamp(FInt(V, 1, ' ', CfTownWaitMin), CfTownWaitMin, 3600);
@@ -1996,7 +2054,10 @@ begin
         M := History.GetMessage(i, mtPrivate);
         if M.OID <= EvPmMax then continue;
         EvPmMax := M.OID;
-        if M.Sender <> Me then Alert('[PM]', M.Sender + ': ' + M.Text, PM_SOUND);
+        if M.Sender <> Me then begin
+          Inc(PmCount);
+          Alert('[PM]', M.Sender + ': ' + M.Text, PM_SOUND);
+        end;
       end;
     end;
   end;
@@ -2254,6 +2315,12 @@ begin
   L.Add(' "rooms": ' + RoomsJson() + ',');
   L.Add(' "bypasses": ' + BypassesJson() + ',');
   L.Add(' "players": ' + PlayersJson() + ',');
+  if (FlowCur >= 0) and (FlowCur < FlowStN) then
+    L.Add(' "flow": {"name": ' + JStr(FlowName) + ', "file": ' + JStr(FlowFile) + ', "state": ' + JStr(FlowStId[FlowCur]) +
+      ', "secs": ' + IntToStr((GetTickCount - FlowEnterAt) div 1000) + ', "last": ' + JStr(FlowLastWhy) +
+      ', "pause": ' + JBool(FlowPause) + '},')
+  else L.Add(' "flow": null,');
+  L.Add(' "ctl": {"seq": ' + JStr(CtlSeq) + ', "ok": ' + JBool(CtlOk) + ', "msg": ' + JStr(CtlMsg) + '},');
   L.Add(' "log": ' + LogJson());
   L.Add('}');
   if (not WriteText(StatePath, L)) and (not StateTold) then begin
@@ -2436,6 +2503,18 @@ end;
 function EffGeo(): boolean;
 begin
   result := CfGeo or (MapGeo = 1);
+end;
+
+// the farm mode now: the flow's state may stand in for the Farm type setting
+function EffFarm(): string;
+begin
+  if FlowFarm <> '' then result := FlowFarm else result := CfFarm;
+end;
+
+// the gathered pack is led behind a corner first: the flow's state, else the Farm type checkbox
+function EffCorner(): boolean;
+begin
+  if FlowCorner >= 0 then result := FlowCorner = 1 else result := CfCorner;
 end;
 
 function EffSlope(): integer;
@@ -2771,6 +2850,32 @@ begin
   end;
 end;
 
+// an outside controller / the AI: cfg\<tag>.cmd = "<seq>|<command>", one line, done once per seq;
+// the answer lands in the state json ("ctl"). The command itself runs in FlowCtl (the farm's turn)
+procedure CtlTick();
+var L: TStringList;
+  S, Sq: string;
+  p: integer;
+begin
+  if (CtlChkAt <> 0) and (GetTickCount - CtlChkAt < 1000) then exit;
+  CtlChkAt := GetTickCount;
+  L := TStringList.Create;
+  if ReadText(Script.Path + 'cfg\' + Tag + '.cmd', L) and (L.Count > 0) then begin
+    S := Trim(L[0]);
+    p := Pos('|', S);
+    if p > 1 then begin
+      Sq := Copy(S, 1, p - 1);
+      if Sq <> CtlSeq then begin
+        CtlSeq := Sq;
+        CtlPend := Trim(Copy(S, p + 1, Length(S)));
+        CtlOk := false;
+        CtlMsg := 'pending';
+      end;
+    end;
+  end;
+  L.Free;
+end;
+
 // the settings, the live file, the state, the debug log - every loop, the blocking runs too
 procedure Service();
 begin
@@ -2783,6 +2888,7 @@ begin
   CheckFriends();                    // the global never-alert list (friends.pve), re-read when changed
   ChatTick();                        // PM / white chat alerts: on pause and in blocking runs too
   SniffTick();                       // the bypass sniffer only while the Tools page is open
+  CtlTick();                         // the outside controller's command file (run by the flow's tick)
   if GetTickCount - LiveAt >= LIVE_MS then begin
     LiveAt := GetTickCount;
     LiveTick();
@@ -3013,8 +3119,14 @@ begin
     if not result then exit;
   end;
   // rooms: only the current room's mobs are taken / pulled (a mob on us is fought anywhere - IsOnUs paths)
-  if (CfFarm = 'rooms') and (RmN > 0) then begin
+  if (EffFarm() = 'rooms') and (RmN > 0) then begin
     result := (CurRoom >= 0) and RmInside(CurRoom, NX, NY);
+    if not result then exit;
+  end;
+  // a flow state with its own spot + radius: only the mobs round that spot
+  if (FlowRadius > 0) and ((FlowAncX <> 0) or (FlowAncY <> 0)) then begin
+    result := (0.0 + NX - FlowAncX) * (NX - FlowAncX) + (0.0 + NY - FlowAncY) * (NY - FlowAncY) <=
+      1.0 * FlowRadius * FlowRadius;
     if not result then exit;
   end;
   // not targeted while the map does not see it (behind a wall): taken once it shows up; the one we hit already is kept
@@ -3645,7 +3757,13 @@ begin
       exit;
     end;
   end else OffMapSince := 0;
-  if not CfRoam then begin
+  // the flow's state may force the roam on / off; else the Map page setting
+  if FlowRoam >= 0 then begin
+    if FlowRoam = 0 then begin
+      What := 'waiting for mobs (flow)';
+      exit;
+    end;
+  end else if not CfRoam then begin
     What := 'waiting for mobs';
     exit;
   end;
@@ -4974,7 +5092,7 @@ function RoomsTick(): boolean;
 var k, UZ: integer;
 begin
   result := false;
-  if CfFarm <> 'rooms' then begin
+  if EffFarm() <> 'rooms' then begin
     CurRoom := -1;
     exit;
   end;
@@ -5064,16 +5182,55 @@ end;
 // the pack machinery is on: farm=pack, or farm=rooms with the current room farmed as a pack
 function Packish(): boolean;
 begin
-  result := CfFarm = 'pack';
-  if (CfFarm = 'rooms') and (CurRoom >= 0) then
+  result := EffFarm() = 'pack';
+  if (EffFarm() = 'rooms') and (CurRoom >= 0) then
     result := RmMode[CurRoom] <> 'SINGLE';           // AUTO farms as a pack too (the room's min said we came)
 end;
 
-// how many to gather: the pack size, or the WHOLE room (its own minimum decided we came)
+// how many to gather: the pack size (a flow state may set its own), or the WHOLE room
 function PullSizeNow(): integer;
 begin
   result := CfPullSize;
-  if CfFarm = 'rooms' then result := 99;             // the pull stops itself when no free mob is left in the room
+  if FlowPullSize > 0 then result := FlowPullSize;
+  if EffFarm() = 'rooms' then result := 99;          // the pull stops itself when no free mob is left in the room
+end;
+
+// corner=1 (Farm type / a flow state): the pack is gathered - now run behind a corner within 1200
+// and let them bunch up there out of the archers' sight (the old pack farm trick); the fight then
+// starts in one tight pile. No corner found / HP low - fought where we stand, as usual
+procedure PullCorner(Cnt: integer);
+var i, n, NX, NY, SX, SY, UX, UY, UZ: integer;
+  CX, CY: double;
+begin
+  if not EffCorner() then exit;
+  if Cnt < 3 then exit;
+  if User.HP < PULL_MIN_HP then exit;
+  NavSpotClear();
+  CX := 0;
+  CY := 0;
+  n := 0;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if not IsOnUs(i) then continue;
+    NX := NpcList(i).X;
+    NY := NpcList(i).Y;
+    NavSpotAddMob(NX, NY);
+    CX := CX + NX;
+    CY := CY + NY;
+    Inc(n);
+  end;
+  if n < 3 then exit;
+  UX := User.X;
+  UY := User.Y;
+  UZ := User.Z;
+  if not NavFindCornerSpot(UX, UY, Round(CX / n), Round(CY / n), 1200) then begin
+    Dbg('[Corner]', 'no corner within 1200 - fighting here');
+    exit;
+  end;
+  SX := NavSpotX();
+  SY := NavSpotY();
+  Say('[Corner]', 'Behind the corner (' + IntToStr(Dist2D(SX, SY)) + ' away) - the pile bunches up there', 0);
+  RunTo(SX, SY, UZ, 80, MapOk, 9000, 'behind the corner');
 end;
 
 // Pull (page Fight): no fight until pull_size mobs are on us - run to the nearest free mob, within
@@ -5139,6 +5296,7 @@ begin
   end;
   if Cnt >= PullSizeNow() then begin
     Say('[Pull]', IntToStr(Cnt) + ' mobs on us - fighting', 0);
+    PullCorner(Cnt);
     PullGather := false;
     exit;
   end;
@@ -5150,6 +5308,7 @@ begin
     end;
     if GetTickCount - PullGainAt > PULL_NOGAIN_MS then begin
       Say('[Pull]', 'No new mobs for ' + IntToStr(PULL_NOGAIN_MS div 1000) + ' s - fighting ' + IntToStr(Cnt), 0);
+      PullCorner(Cnt);
       PullGather := false;
       exit;
     end;
@@ -5158,6 +5317,7 @@ begin
   if OID = 0 then begin
     if Cnt > 0 then begin
       Say('[Pull]', 'No more free mobs in sight - fighting ' + IntToStr(Cnt), 0);
+      PullCorner(Cnt);
       PullGather := false;
     end;
     exit;                              // nobody around at all: buffs / roam as usual
@@ -5191,7 +5351,7 @@ begin
       end;
     end;
   end;
-  if CfFarm = 'rooms' then What := 'pull the room (' + IntToStr(Cnt) + ' on us): ' + TgtName(OID)
+  if EffFarm() = 'rooms' then What := 'pull the room (' + IntToStr(Cnt) + ' on us): ' + TgtName(OID)
   else What := 'pull ' + IntToStr(Cnt) + '/' + IntToStr(CfPullSize) + ': ' + TgtName(OID);
   if OID <> PullOID then begin
     PullOID := OID;
@@ -5315,6 +5475,299 @@ begin
   if OID <> CurTarget then PackSwapAt := GetTickCount;
 end;
 
+// ===================== flow: the state machine over the farm (cfg\flow-<name>.pve) =====================
+// A flow is DATA, no code: states with do= lines (the primitives below) and on= transitions
+// ("on=players 1500 -> hide"). The char picks one with flow=<name>; the panel's Flows page draws
+// the schema and edits it. The do= primitives override the settings while the state lasts:
+//   farm solo|pack|rooms   corner 0|1   pause   spot <k>   radius <units>   pull_size <n>
+//   roam 0|1   say <text>   alert <text>
+// The on= conditions:
+//   players <dist>   noplayers <dist> <sec>   time <sec>   hp_below <pct>   cleared <sec>
+//   kills <n>   pm   always
+
+function FlowStIdx(Id: string): integer;
+var k: integer;
+begin
+  result := -1;
+  for k := 0 to FlowStN - 1 do
+    if LowerCase(FlowStId[k]) = LowerCase(Id) then begin
+      result := k;
+      exit;
+    end;
+end;
+
+procedure FlowResetOv();
+begin
+  FlowFarm := '';
+  FlowPause := false;
+  FlowCorner := -1;
+  FlowRoam := -1;
+  FlowSpot := -1;
+  FlowPullSize := 0;
+  FlowRadius := 0;
+  FlowAncX := 0;
+  FlowAncY := 0;
+end;
+
+// a stranger (not a party member, not in friends.pve / noalert) closer than D
+function StrangerNear(D: integer): boolean;
+var i, PX, PY, PZ: integer;
+begin
+  result := false;
+  for i := 0 to CharList.Count - 1 do begin
+    if i >= CharList.Count then break;
+    if CharList(i).OID = User.OID then continue;
+    if CharList(i).IsMember then continue;
+    PX := CharList(i).X;
+    PY := CharList(i).Y;
+    PZ := CharList(i).Z;
+    if Round(User.DistTo(PX, PY, PZ)) > D then continue;
+    if IsNoAlert(CharList(i).Name) then continue;
+    result := true;
+    exit;
+  end;
+end;
+
+function AnyTakeable(): boolean;
+var i: integer;
+begin
+  result := false;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if Takeable(i) then begin
+      result := true;
+      exit;
+    end;
+  end;
+end;
+
+// enter state k: fresh overrides, the do= lines run (say / alert fire once here)
+procedure FlowEnter(k: integer);
+var i, n, Sp: integer;
+  D, Verb, A: string;
+begin
+  FlowCur := k;
+  FlowEnterAt := GetTickCount;
+  FlowKills0 := Kills;
+  FlowPm0 := PmCount;
+  FlowNoPlSince := GetTickCount;
+  FlowClearSince := GetTickCount;
+  FlowResetOv();
+  if (k < 0) or (k >= FlowStN) then exit;
+  n := 0;
+  while Trim(Fld(FlowStDo[k], n, '|')) <> '' do begin
+    D := Trim(Fld(FlowStDo[k], n, '|'));
+    Inc(n);
+    Verb := LowerCase(Trim(Fld(D, 0, ' ')));
+    A := Trim(Copy(D, Length(Fld(D, 0, ' ')) + 2, Length(D)));
+    if Verb = 'farm' then begin
+      A := LowerCase(A);
+      if (A = 'solo') or (A = 'pack') or (A = 'rooms') then FlowFarm := A;
+    end
+    else if Verb = 'corner' then FlowCorner := StrToIntDef(A, 0)
+    else if Verb = 'pause' then FlowPause := true
+    else if Verb = 'roam' then FlowRoam := StrToIntDef(A, 1)
+    else if Verb = 'pull_size' then FlowPullSize := Clamp(StrToIntDef(A, 0), 0, 99)
+    else if Verb = 'radius' then FlowRadius := Clamp(StrToIntDef(A, 0), 0, 20000)
+    else if Verb = 'spot' then begin
+      Sp := StrToIntDef(A, -1);
+      if (Sp >= 0) and (Sp < SpotN) then begin
+        FlowSpot := Sp;
+        SpotIdx := Sp;
+        FlowAncX := SpotX[Sp];
+        FlowAncY := SpotY[Sp];
+        RoamOn := false;                       // the roam re-aims at the new spot
+      end else Say('[Flow]', 'spot ' + A + ': the map has no such farm spot (F)', 128);
+    end
+    else if Verb = 'say' then Say('[Flow]', A, 0)
+    else if Verb = 'alert' then Alert('[Flow]', A, 'msg.wav')
+    else Say('[Flow]', 'unknown do "' + D + '" in state ' + FlowStId[k], 128);
+  end;
+  CurTarget := 0;                              // the new state picks its targets afresh
+  NavStepReset();
+end;
+
+// cfg\flow-<CfFlow>.pve (re)read: when the wanted flow or the file text changed. The current
+// state survives a re-read when its id is still there (editing the schema must not restart it)
+procedure FlowLoad();
+var L: TStringList;
+  i, p, k: integer;
+  S, K2, V, CurId, F: string;
+begin
+  if CfFlow = '' then begin
+    if FlowCur >= 0 then Say('[Flow]', 'Flow off - the plain farm', 0);
+    FlowCur := -1;
+    FlowFile := '';
+    FlowRaw := '';
+    FlowStN := 0;
+    FlowTrN := 0;
+    FlowResetOv();
+    exit;
+  end;
+  F := Script.Path + 'cfg\flow-' + CfFlow + '.pve';
+  L := TStringList.Create;
+  if not ReadText(F, L) then begin
+    L.Free;
+    if FlowFile <> '' then exit;               // keep the loaded one while the file is busy
+    exit;
+  end;
+  if (FlowFile = CfFlow) and (L.Text = FlowRaw) then begin
+    L.Free;
+    exit;
+  end;
+  CurId := '';
+  if (FlowCur >= 0) and (FlowCur < FlowStN) and (FlowFile = CfFlow) then CurId := FlowStId[FlowCur];
+  FlowFile := CfFlow;
+  FlowRaw := L.Text;
+  FlowName := CfFlow;
+  FlowStart := '';
+  FlowStN := 0;
+  FlowTrN := 0;
+  k := -1;
+  for i := 0 to L.Count - 1 do begin
+    S := Trim(L[i]);
+    if (S = '') or (Copy(S, 1, 1) = '#') then continue;
+    p := Pos('=', S);
+    if p < 2 then continue;
+    K2 := LowerCase(Trim(Copy(S, 1, p - 1)));
+    V := Trim(Copy(S, p + 1, Length(S)));
+    if K2 = 'flow' then FlowName := V
+    else if K2 = 'start' then FlowStart := V
+    else if K2 = 'state' then begin
+      if FlowStN < 32 then begin
+        k := FlowStN;
+        FlowStId[k] := V;
+        FlowStDo[k] := '';
+        Inc(FlowStN);
+      end else k := -1;
+    end
+    else if (K2 = 'do') and (k >= 0) then begin
+      if FlowStDo[k] = '' then FlowStDo[k] := V else FlowStDo[k] := FlowStDo[k] + '|' + V;
+    end
+    else if (K2 = 'on') and (k >= 0) and (FlowTrN < 64) then begin
+      p := Pos(' -> ', V);
+      if p > 0 then begin
+        FlowTrFrom[FlowTrN] := k;
+        // the target state may come later in the file: its id parks in the cond tail ("cond|target")
+        // and resolves to an index after the whole file is read
+        FlowTrCond[FlowTrN] := LowerCase(Trim(Copy(V, 1, p - 1))) + '|' + Trim(Copy(V, p + 4, Length(V)));
+        FlowTrTo[FlowTrN] := -1;
+        Inc(FlowTrN);
+      end;
+    end;
+  end;
+  L.Free;
+  // the targets by id now that every state is read
+  for i := 0 to FlowTrN - 1 do begin
+    FlowTrTo[i] := FlowStIdx(Trim(Fld(FlowTrCond[i], 1, '|')));
+    FlowTrCond[i] := Trim(Fld(FlowTrCond[i], 0, '|'));
+    if FlowTrTo[i] < 0 then Say('[Flow]', 'transition "' + FlowTrCond[i] + '" points at an unknown state', 128);
+  end;
+  k := -1;
+  if CurId <> '' then k := FlowStIdx(CurId);
+  if k < 0 then begin
+    k := FlowStIdx(FlowStart);
+    if (k < 0) and (FlowStN > 0) then k := 0;
+  end;
+  if k >= 0 then begin
+    Say('[Flow]', 'Flow "' + FlowName + '": ' + IntToStr(FlowStN) + ' states, ' + IntToStr(FlowTrN) +
+      ' transitions - in state ' + FlowStId[k], 0);
+    FlowEnter(k);
+  end else begin
+    Say('[Flow]', 'Flow "' + CfFlow + '" has no states - the plain farm', 128);
+    FlowCur := -1;
+    FlowResetOv();
+  end;
+end;
+
+function FlowCondOk(C: string): boolean;
+var W: string;
+  A, B: integer;
+begin
+  result := false;
+  W := LowerCase(Trim(Fld(C, 0, ' ')));
+  A := FInt(C, 1, ' ', 0);
+  B := FInt(C, 2, ' ', 0);
+  if W = 'always' then result := true
+  else if W = 'time' then result := GetTickCount - FlowEnterAt >= cardinal(A) * 1000
+  else if W = 'players' then result := StrangerNear(A)
+  else if W = 'noplayers' then begin
+    if StrangerNear(A) then FlowNoPlSince := GetTickCount
+    else result := GetTickCount - FlowNoPlSince >= cardinal(B) * 1000;
+  end
+  else if W = 'hp_below' then result := User.HP < A
+  else if W = 'cleared' then begin
+    if AnyTakeable() then FlowClearSince := GetTickCount
+    else result := GetTickCount - FlowClearSince >= cardinal(A) * 1000;
+  end
+  else if W = 'kills' then result := Kills - FlowKills0 >= A
+  else if W = 'pm' then result := PmCount > FlowPm0;
+end;
+
+// the pending outside command (the AI wrote cfg\<tag>.cmd; CtlTick parsed it): done here, in the
+// flow's thread of thought. goto <state> | spot <k> | say <text>
+procedure FlowCtl();
+var W, A: string;
+  k: integer;
+begin
+  if CtlPend = '' then exit;
+  W := LowerCase(Trim(Fld(CtlPend, 0, ' ')));
+  A := Trim(Copy(CtlPend, Length(W) + 2, Length(CtlPend)));
+  CtlPend := '';
+  CtlOk := false;
+  if W = 'goto' then begin
+    k := FlowStIdx(A);
+    if k >= 0 then begin
+      Say('[Ctl]', 'outside: goto ' + FlowStId[k], 0);
+      FlowLastWhy := 'ctl -> ' + FlowStId[k];
+      FlowEnter(k);
+      CtlOk := true;
+      CtlMsg := 'in ' + FlowStId[k];
+    end else CtlMsg := 'no state "' + A + '"' + ' (flow ' + FlowFile + ')';
+  end
+  else if W = 'spot' then begin
+    k := StrToIntDef(A, -1);
+    if (k >= 0) and (k < SpotN) then begin
+      SpotIdx := k;
+      FlowAncX := SpotX[k];
+      FlowAncY := SpotY[k];
+      RoamOn := false;
+      CtlOk := true;
+      CtlMsg := 'spot ' + IntToStr(k);
+      Say('[Ctl]', 'outside: to the spot ' + IntToStr(k), 0);
+    end else CtlMsg := 'no spot ' + A + ' (the map has ' + IntToStr(SpotN) + ')';
+  end
+  else if W = 'say' then begin
+    Say('[Ctl]', A, 0);
+    CtlOk := true;
+    CtlMsg := 'said';
+  end
+  else CtlMsg := 'unknown command "' + W + '"';
+end;
+
+procedure FlowTick();
+var k: integer;
+begin
+  if GetTickCount - FlowReadAt >= 3000 then begin
+    FlowReadAt := GetTickCount;
+    FlowLoad();
+  end;
+  FlowCtl();
+  if FlowCur < 0 then exit;
+  if GetTickCount - FlowChkAt < 500 then exit;
+  FlowChkAt := GetTickCount;
+  for k := 0 to FlowTrN - 1 do begin
+    if FlowTrFrom[k] <> FlowCur then continue;
+    if FlowTrTo[k] < 0 then continue;
+    if FlowCondOk(FlowTrCond[k]) then begin
+      FlowLastWhy := FlowTrCond[k] + ' -> ' + FlowStId[FlowTrTo[k]];
+      Say('[Flow]', FlowStId[FlowCur] + ' -> ' + FlowStId[FlowTrTo[k]] + ' (' + FlowTrCond[k] + ')', 0);
+      FlowEnter(FlowTrTo[k]);
+      exit;
+    end;
+  end;
+end;
+
 // ===================== the farm tick =====================
 
 procedure FarmTick();
@@ -5322,6 +5775,13 @@ var OID, r, RS, RU, RD, UX, UY: integer;
   Cut: cardinal;
 begin
   Phase := 'farm';
+  // the flow's state machine looks first: transitions, the outside (AI) commands, the overrides
+  FlowTick();
+  if FlowPause and (not AnyOnUs()) then begin
+    Phase := 'flow';
+    What := 'flow ' + FlowStId[FlowCur] + ': standing by';
+    exit;                                   // a mob hitting us is still fought (the check above)
+  end;
   // the start / up again: the watched buff missing and nothing hits us - the buffer's bypasses right here, before the
   // rail, the runs and the mobs (far from the map with the way back on: the way back buffs in town)
   if StartBuff then begin

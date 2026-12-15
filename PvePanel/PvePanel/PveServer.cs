@@ -536,6 +536,51 @@ namespace PvePanel
                     await Reply(s, 200, "bye");
                     Quit();
                     return;
+                case "/api/ctl":
+                {
+                    // the AI / outside controller: ?char=<tag>, the body = ONE command.
+                    //   run 0|1           - patched straight into <tag>.pve (start / pause, as the panel's button)
+                    //   goto <state> | spot <k> | say <text> - into cfg\<tag>.cmd; the bot answers in the
+                    //   "ctl" block of <tag>.pve.json (GET /api/file?name=<tag>.pve.json)
+                    var tag = q.TryGetValue("char", out var tg) ? tg : "";
+                    if (!Regex.IsMatch(tag, @"^[A-Za-z0-9_-]{1,40}$")) { await Reply(s, 400, "bad char"); return; }
+                    var cmd = Encoding.UTF8.GetString(body).Trim();
+                    if (cmd.Length == 0 || cmd.Length > 500 || cmd.Contains('\n')) { await Reply(s, 400, "bad command"); return; }
+                    if (cmd.StartsWith("run ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var on = cmd.Substring(4).Trim() == "1";
+                        var pf = Path.Combine(Paths.CfgDir, tag + ".pve");
+                        if (!File.Exists(pf)) { await Reply(s, 404, "no such character"); return; }
+                        try
+                        {
+                            var lines = File.ReadAllLines(pf).ToList();
+                            void SetKey(string key, string val)
+                            {
+                                var i = lines.FindIndex(l => l.StartsWith(key + "=", StringComparison.OrdinalIgnoreCase));
+                                if (i >= 0) lines[i] = key + "=" + val; else lines.Add(key + "=" + val);
+                            }
+                            SetKey("run", on ? "1" : "0");
+                            if (on) SetKey("run_id", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
+                            File.WriteAllLines(pf, lines);
+                        }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                        {
+                            await Reply(s, 500, "not set: " + e.Message);
+                            return;
+                        }
+                        await Reply(s, 200, "{\"ok\":true}", "application/json; charset=utf-8");
+                        return;
+                    }
+                    var seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
+                    try { WriteSwap(Path.Combine(Paths.CfgDir, tag + ".cmd"), Encoding.UTF8.GetBytes(seq + "|" + cmd + "\r\n")); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                    {
+                        await Reply(s, 500, "not written: " + e.Message);
+                        return;
+                    }
+                    await Reply(s, 200, "{\"seq\":\"" + seq + "\"}", "application/json; charset=utf-8");
+                    return;
+                }
                 case "/api/file":
                 {
                     if (!CharFileRe.IsMatch(fname) || fname.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
@@ -548,8 +593,8 @@ namespace PvePanel
                 }
                 case "/api/file/delete":
                 {
-                    // only the panel's preset / location files, never a character's settings
-                    if (!CharFileRe.IsMatch(fname) || !Regex.IsMatch(fname, @"^(preset-|loc-)", RegexOptions.IgnoreCase))
+                    // only the panel's preset / location / flow files, never a character's settings
+                    if (!CharFileRe.IsMatch(fname) || !Regex.IsMatch(fname, @"^(preset-|loc-|flow-)", RegexOptions.IgnoreCase))
                     {
                         await Reply(s, 400, "bad name");
                         return;
