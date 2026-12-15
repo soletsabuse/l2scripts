@@ -260,13 +260,6 @@
   .tp.A { color: #9aa4b2; border-color: #3a4254; background: rgba(154, 164, 178, .08); }
 
   /* ===== farm type: the mode cards ===== */
-  .fmodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
-  .fmode { border: 1px solid var(--line2); border-radius: 12px; padding: 12px 14px; cursor: pointer; background: var(--panel2); display: grid; gap: 6px; align-content: start; }
-  .fmode:hover { border-color: #46536a; }
-  .fmode.on { border-color: var(--accent); background: #142741; box-shadow: 0 0 0 3px rgba(90, 169, 255, .12); }
-  .fmode b { font-size: 14px; }
-  .fmode.on b { color: var(--accent); }
-  .fmode span { color: var(--muted); font-size: 12px; line-height: 1.5; }
 
   /* ===== mobs ===== */
   table.mobs { width: 100%; border-collapse: collapse; }
@@ -409,17 +402,20 @@
     <section class="page" id="pgFarm" data-page="farmtype" hidden>
       <div class="ph"><h2>Farm type</h2><span class="sub">how the mobs are taken — pick a mode, set its own block; the fight rules, targets and buffs apply in every mode</span><span class="sp"></span><span id="presetBarT" class="row"></span></div>
       <div class="scroll" style="flex:1; min-height:0">
-        <div class="fmodes">
-          <div class="fmode" data-m="solo"><b>By priorities</b><span>one target at a time: the best mob by the Targets priorities, the rotation kills it, on to the next</span></div>
-          <div class="fmode" data-m="pack"><b>AoE packs</b><span>gather a pile with the taunt first — no fight until it is big enough — then the stuns, Provoke and the polearm splash eat it standing</span></div>
-          <div class="fmode" data-m="rooms"><b>Rooms</b><span>the rooms drawn on the map, one after another: the fullest first (or in the drawn order), each farmed by its own room mode; cleared — the next</span></div>
+        <div class="row" style="margin-bottom:12px"><span class="muted">Farm type</span>
+          <select id="farmSel" style="min-width:260px">
+            <option value="solo">By priorities — one target at a time</option>
+            <option value="pack">AoE packs — gather a pile, then eat it standing</option>
+            <option value="rooms">Rooms — the drawn rooms one after another</option>
+          </select>
+          <span class="muted" id="farmHint"></span>
         </div>
-        <div class="grid2" style="margin-top:12px">
+        <div style="max-width:760px; display:flex; flex-direction:column; gap:12px">
           <div class="card" id="fcSolo" hidden>
             <h3>By priorities <span class="sub">nothing extra to set here</span></h3>
             <div class="hint" style="line-height:1.7">One mob at a time: the Targets page decides which goes first, the Fight rotation kills it. All the knobs live there.</div>
           </div>
-          <div class="card" id="fcPack">
+          <div class="card" id="fcPack" style="order:2">
             <h3>AoE packs <span class="sub">also used inside PACK / AUTO rooms</span></h3>
             <div class="f"><label>Taunt skill</label><div class="row"><span class="ico" id="pullIco">S</span><div class="pick" id="pullPick" style="width:240px"><input id="pullName" placeholder="Pull skill: name or ID…" autocomplete="off"><div class="list"></div></div></div><div class="h">the AoE taunt cast round me with NO target (Provoke)</div></div>
             <div class="f"><label>Cast from</label><div class="row"><input type="number" id="pullRange" min="100" max="2000" step="50" style="width:76px"><span class="muted">units (Provoke reaches 600)</span></div></div>
@@ -432,7 +428,7 @@
             <div class="f"><label>Mass taunt</label><div class="row"><span class="ico" id="massIco">S</span><div class="pick" id="massPick" style="width:240px"><input id="massName" placeholder="extra mass aggro: name or ID… (0 = off)" autocomplete="off"><div class="list"></div></div></div><div class="h">a second, bigger AoE aggro cast during the gather when enough free mobs stand round me — a few piles grabbed in one go</div></div>
             <div class="f" id="massRow"><label>…cast when</label><div class="row"><input type="number" id="massMin" min="2" max="99" style="width:56px"><span class="muted">free mobs within</span><input type="number" id="massR" min="100" max="2000" step="50" style="width:72px"><span class="muted">units of me</span></div></div>
           </div>
-          <div class="card" id="fcRooms">
+          <div class="card" id="fcRooms" style="order:1">
             <h3>Rooms <span class="sub">drawn in the map editor (tool Room); each room's min mobs / mode / prio — the editor's room panel</span></h3>
             <div class="f"><label>Order</label><div class="seg" id="roomOrder"><button data-o="auto" title="the room with the most free mobs (its min met, prio weighs it)">The fullest first</button><button data-o="turn" title="the drawn order, round and round">In the drawn order</button></div></div>
             <div class="f"><label>Between rooms</label><div class="row"><input type="number" data-pair="room_wait" min="0" style="width:60px"><span class="muted">–</span><input type="number" data-pair="room_wait" min="0" style="width:60px"><span class="muted">s pause (random)</span></div></div>
@@ -440,6 +436,7 @@
             <div class="f"><label>Look at a room</label><div class="row"><input type="number" data-k="room_look" min="10" step="10" style="width:68px"><span class="muted">s unseen → go and check its respawn</span></div></div>
             <table class="mobs" style="margin-top:8px"><thead><tr><th>Room</th><th style="width:70px">Mobs</th><th style="width:60px">Min</th><th style="width:80px">Mode</th></tr></thead><tbody id="roomsBody"></tbody></table>
             <div class="empty" id="roomsEmpty" hidden>The map has no rooms yet — draw them in the editor (tool Room) and Save; the bot reports them here live</div>
+            <div class="row" style="margin-top:10px"><button id="roomsPackBtn" class="ghost">Gathering settings (AoE packs) ▸</button><span class="hint">PACK / AUTO rooms gather with them</span></div>
           </div>
         </div>
       </div>
@@ -1318,14 +1315,26 @@ function bindFightOpts() {
 }
 // ===== the Farm type page: solo / AoE packs / rooms, each with its own block =====
 const farmLabel = () => cfg.farm === 'pack' ? 'AoE packs' : cfg.farm === 'rooms' ? 'Rooms' : 'By priorities';
+let roomsPackOpen = false;      // rooms mode: the pack gathering card is folded away behind its button
 function renderFarmType() {
   bindAll($('pgFarm'));
   const mode = ['pack', 'rooms'].includes(cfg.farm) ? cfg.farm : 'solo';
-  document.querySelectorAll('.fmode').forEach(c => c.classList.toggle('on', c.dataset.m === mode));
-  // only the chosen mode's blocks exist on the screen (rooms also shows the pack block: PACK rooms use it)
+  const fs = $('farmSel');
+  if (document.activeElement !== fs) fs.value = mode;
+  fs.onchange = () => {
+    cfg.farm = fs.value; roomsPackOpen = false; scheduleSave(); renderFarmType(); renderTop();
+    if (cfg.farm === 'pack' && !num(cfg.pull_skill, 0)) toast('Pick the taunt skill the pack is gathered with');
+    if (cfg.farm === 'rooms') { const s = ST(); if (!(s && s.rooms && s.rooms.length)) toast('Draw the rooms in the map editor (tool Room) and Save'); }
+  };
+  $('farmHint').textContent = mode === 'solo' ? 'the Targets page decides, the Fight rotation kills'
+    : mode === 'pack' ? 'no fight until the pile is big enough' : 'the fullest room first, cleared — the next';
+  // ONE block on the screen - the active mode's own; rooms folds the pack gathering behind a button
   $('fcSolo').hidden = mode !== 'solo';
-  $('fcPack').hidden = mode === 'solo';
+  $('fcPack').hidden = !(mode === 'pack' || (mode === 'rooms' && roomsPackOpen));
   $('fcRooms').hidden = mode !== 'rooms';
+  const rb = $('roomsPackBtn');
+  rb.textContent = roomsPackOpen ? 'Gathering settings (AoE packs) ▾' : 'Gathering settings (AoE packs) ▸';
+  rb.onclick = () => { roomsPackOpen = !roomsPackOpen; renderFarmType(); };
   document.querySelectorAll('#roomOrder button').forEach(b => b.classList.toggle('on', b.dataset.o === (cfg.room_order === 'turn' ? 'turn' : 'auto')));
   skillPickShow('pull', 'pull_skill', 'the AoE taunt cast round me with NO target', 'pick the taunt skill');
   skillPickShow('mass', 'pull_mass', 'the extra mass aggro cast during the gather', 'off — pick a skill to grab a few piles in one cast');
@@ -1354,11 +1363,6 @@ function renderRoomsLive() {
       el('td', { class: 'muted', text: r.min }),
       el('td', { class: 'muted', text: (r.mode || '').toLowerCase() + (r.prio > 1 ? ' · p' + r.prio : '') })));
 }
-document.querySelectorAll('.fmode').forEach(c => c.onclick = () => {
-  cfg.farm = c.dataset.m; scheduleSave(); renderFarmType(); renderTop();
-  if (cfg.farm === 'pack' && !num(cfg.pull_skill, 0)) toast('Pick the taunt skill the pack is gathered with');
-  if (cfg.farm === 'rooms') { const s = ST(); if (!(s && s.rooms && s.rooms.length)) toast('Draw the rooms in the map editor (tool Room) and Save'); }
-});
 document.querySelectorAll('#roomOrder button').forEach(b => b.onclick = () => { cfg.room_order = b.dataset.o; scheduleSave(); renderFarmType(); });
 // a skill picker bound to cfg[key]: the icon + name line (shown by renderFarmType) and the dropdown
 function skillPickShow(pre, key, titleOn, titleOff) {
