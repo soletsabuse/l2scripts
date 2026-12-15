@@ -1,6 +1,4 @@
-# flow "FREE_SPOT" - ONE state walks ALL the map's farm spots (the F stars), however many are
-# drawn: "spot next" steps to the next star every time the state is re-entered (the self-loops).
-# Farm the spot; a stranger near it or the spot farmed empty -> the next star.
+# flow "FREE_SPOT" - the panel's Flows page draws and edits this
 flow=FREE_SPOT
 start=hunt
 
@@ -8,6 +6,13 @@ state=hunt
 do=spot next
 do=radius 1600
 on=taken 1300 -> hunt
-on=cleared 60 -> hunt
+on=cleared 5 -> hunt
+on=pm -> Rest_in_town
+
+state=Rest_in_town
+do=town
+do=pause
+on=time 120 -> hunt
 
 pos=hunt 170 120
+pos=Rest_in_town 673 180

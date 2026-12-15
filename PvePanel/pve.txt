@@ -5895,13 +5895,9 @@ begin
   except
     Inc(SoftErr);
   end;
-  if FlowPause and (not AnyOnUs()) then begin
-    Phase := 'flow';
-    What := 'flow ' + FlowStId[FlowCur] + ': standing by';
-    exit;                                   // a mob hitting us is still fought (the check above)
-  end;
-  // do=town: the trip itself, once - the teleport, the buffer, the supplies; the far-from-map
-  // machinery below then drives him back by the map's way (FlowWentTown keeps it on)
+  // do=town: the trip itself, once - the teleport, the buffer, the supplies - and BEFORE the
+  // pause check: "town + pause" means fly there and WAIT (the pause then holds him in town);
+  // the far-from-map machinery drives him back once the state lets go (FlowWentTown keeps it on)
   if FlowTownGo then begin
     FlowTownGo := false;
     Say('[Flow]', 'To town: the buffer and the supplies', 0);
@@ -5910,6 +5906,11 @@ begin
       BuySupplies();
     end else Say('[Flow]', 'could not reach the town', 128);
     exit;
+  end;
+  if FlowPause and (not AnyOnUs()) then begin
+    Phase := 'flow';
+    What := 'flow ' + FlowStId[FlowCur] + ': standing by';
+    exit;                                   // a mob hitting us is still fought (the check above)
   end;
   // the start / up again: the watched buff missing and nothing hits us - the buffer's bypasses right here, before the
   // rail, the runs and the mobs (far from the map with the way back on: the way back buffs in town)
