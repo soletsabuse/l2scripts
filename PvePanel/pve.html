@@ -2082,6 +2082,8 @@ const FLOW_DO = {
   radius: { a: 'units', d: "targets only this close to the state's spot" },
   pull_size: { a: 'n', d: 'gather this many mobs in this state' },
   roam: { a: '0 | 1', d: 'walk the spots when idle (overrides the Map page)' },
+  town: { a: '', d: 'the town trip on entering: teleport, the buffer, the supplies - the way back drives him home by the map\'s way; pair with "on=back"' },
+  loc: { a: 'name', d: 'switch the LOCATION: the map / geo / way come from loc-<name>.pve (the Presets page saves those); he travels there by the new map\'s way. Survives the states - switch back with another loc' },
   say: { a: 'text', d: 'a line into the log on entering the state' },
   alert: { a: 'text', d: 'an alert (sound + blink) on entering the state' },
 };
@@ -2095,6 +2097,7 @@ const FLOW_ON = {
   cleared: { a: 'sec', d: 'no takeable mobs around for sec seconds' },
   kills: { a: 'n', d: 'n mobs killed since entering' },
   pm: { a: '', d: 'a private message came while in this state' },
+  back: { a: '', d: 'he is back on the map (the town trip / the location switch arrived)' },
   always: { a: '', d: 'fires at once (the state just runs its do= lines)' },
 };
 let curFlow = null, curFlowName = '', flowSelSt = -1, flowSaveT = 0, flowDrag = null;
@@ -2235,15 +2238,44 @@ function flowEdRender() {
     el('button', { class: 'ghost danger', text: 'Delete state', onclick: () => {
       curFlow.trans = curFlow.trans.filter(t => t.from !== i && t.to !== i).map(t => ({ from: t.from - (t.from > i ? 1 : 0), cond: t.cond, to: t.to - (t.to > i ? 1 : 0) }));
       curFlow.states.splice(i, 1); flowSelSt = -1; ch(); flowEdRender(); } })));
+  // the args control knows WHAT may go there: enumerable values come as a dropdown (the map's
+  // real stars for "spot", the saved loc presets for "loc"), plain numbers as a number box,
+  // no-argument verbs show nothing
+  function argControl(verb, val, onCh) {
+    const meta = FLOW_DO[verb] || {};
+    let opts = null;
+    if (verb === 'farm') opts = ['solo', 'pack', 'rooms'];
+    else if (verb === 'corner' || verb === 'roam') opts = ['1', '0'];
+    else if (verb === 'spot') { const n = (ST() && ST().map && ST().map.spots) || 0; opts = ['next']; for (let k = 0; k < Math.max(n, num(val, 0) + 1); k++) opts.push(String(k)); }
+    else if (verb === 'loc') opts = presetFiles.l.length ? [...presetFiles.l].sort() : null;
+    else if (verb === 'pause' || verb === 'town') return el('span', { class: 'dim', text: '—', style: 'flex:1' });
+    if (opts) {
+      const sl = el('select', { style: 'flex:1; min-width:70px', title: meta.d || '' }, ...opts.map(o => el('option', { value: o, text: verb === 'spot' && o !== 'next' ? '★ ' + o : o, selected: o === val })));
+      if (val !== '' && !opts.includes(val)) sl.append(el('option', { value: val, text: val + ' (?)', selected: true }));
+      if (!val) onCh(sl.value);
+      sl.onchange = () => onCh(sl.value);
+      return sl;
+    }
+    const isNum = verb === 'radius' || verb === 'pull_size';
+    const inp = el('input', { value: val, type: isNum ? 'number' : 'text', placeholder: meta.a || '', style: 'flex:1; min-width:60px', title: meta.d || '' });
+    inp.onchange = () => onCh(inp.value.trim());
+    return inp;
+  }
+  function condControl(cw, ca, onCh) {
+    const meta = FLOW_ON[cw] || {};
+    if (cw === 'pm' || cw === 'always' || cw === 'back') return el('span', { class: 'dim', text: '—', style: 'width:84px' });
+    const one = ['players', 'taken', 'time', 'hp_below', 'cleared', 'kills'].includes(cw);
+    const inp = el('input', { value: ca, type: one ? 'number' : 'text', placeholder: meta.a || '', style: 'width:84px', title: meta.d || '' });
+    inp.onchange = () => onCh(inp.value.trim());
+    return inp;
+  }
   ed.append(el('h3', { text: 'Does (while in it)' }));
   st.do.forEach((d, j) => {
     const verb = (d.split(' ')[0] || '').toLowerCase(), args = d.slice(verb.length + 1);
-    const vs = el('select', null, ...Object.keys(FLOW_DO).map(k => el('option', { value: k, text: k, selected: k === verb })));
-    const ai = el('input', { value: args, placeholder: FLOW_DO[verb] ? FLOW_DO[verb].a : '', style: 'flex:1; min-width:60px', title: FLOW_DO[verb] ? FLOW_DO[verb].d : '' });
-    const upd = () => { st.do[j] = (vs.value + ' ' + ai.value.trim()).trim(); ch(); };
-    vs.onchange = () => { ai.placeholder = FLOW_DO[vs.value].a; ai.title = FLOW_DO[vs.value].d; upd(); };
-    ai.onchange = upd;
-    ed.append(el('div', { class: 'row', style: 'margin-bottom:4px' }, vs, ai,
+    const vs = el('select', { title: FLOW_DO[verb] ? FLOW_DO[verb].d : '' }, ...Object.keys(FLOW_DO).map(k => el('option', { value: k, text: k, selected: k === verb })));
+    vs.onchange = () => { st.do[j] = vs.value; ch(); flowEdRender(); };
+    const ac = argControl(verb, args, v => { st.do[j] = (verb + ' ' + v).trim(); ch(); });
+    ed.append(el('div', { class: 'row', style: 'margin-bottom:4px' }, vs, ac,
       el('button', { class: 'icon ghost danger', text: '✕', onclick: () => { st.do.splice(j, 1); ch(); flowEdRender(); } })));
   });
   ed.append(el('div', { class: 'row', style: 'margin-bottom:10px' }, el('button', { class: 'ghost', text: '+ action', onclick: () => { st.do.push('farm pack'); ch(); flowEdRender(); } })));
@@ -2251,13 +2283,12 @@ function flowEdRender() {
   curFlow.trans.forEach((t, ti) => {
     if (t.from !== i) return;
     const cw = (t.cond.split(' ')[0] || '').toLowerCase(), ca = t.cond.slice(cw.length + 1);
-    const cs = el('select', null, ...Object.keys(FLOW_ON).map(k => el('option', { value: k, text: k, selected: k === cw })));
-    const ci = el('input', { value: ca, placeholder: FLOW_ON[cw] ? FLOW_ON[cw].a : '', style: 'width:84px', title: FLOW_ON[cw] ? FLOW_ON[cw].d : '' });
+    const cs = el('select', { title: FLOW_ON[cw] ? FLOW_ON[cw].d : '' }, ...Object.keys(FLOW_ON).map(k => el('option', { value: k, text: k, selected: k === cw })));
     const ts = el('select', { style: 'flex:1; min-width:80px' }, ...curFlow.states.map((x, xi) => el('option', { value: xi, text: '→ ' + x.id, selected: xi === t.to })));
-    const upd = () => { t.cond = (cs.value + ' ' + ci.value.trim()).trim(); t.to = +ts.value; ch(); };
-    cs.onchange = () => { ci.placeholder = FLOW_ON[cs.value].a; ci.title = FLOW_ON[cs.value].d; upd(); };
-    ci.onchange = upd; ts.onchange = upd;
-    ed.append(el('div', { class: 'row', style: 'margin-bottom:4px' }, cs, ci, ts,
+    cs.onchange = () => { t.cond = cs.value; ch(); flowEdRender(); };
+    const cc = condControl(cw, ca, v => { t.cond = (cw + ' ' + v).trim(); ch(); });
+    ts.onchange = () => { t.to = +ts.value; ch(); };
+    ed.append(el('div', { class: 'row', style: 'margin-bottom:4px' }, cs, cc, ts,
       el('button', { class: 'icon ghost danger', text: '✕', onclick: () => { curFlow.trans.splice(ti, 1); ch(); flowEdRender(); } })));
   });
   ed.append(el('div', { class: 'row' }, el('button', { class: 'ghost', text: '+ transition', onclick: () => {

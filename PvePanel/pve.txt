@@ -440,6 +440,9 @@ var
   FlowCorner, FlowRoam, FlowSpot: integer;  // -1 = as the settings
   FlowPullSize, FlowRadius: integer;        // 0 = as the settings
   FlowAncX, FlowAncY: integer;              // the state's spot (radius counts from it)
+  FlowTownGo: boolean;                      // do=town: the trip (teleport, buffer, supplies) fires once on enter
+  FlowWentTown: boolean;                    // ... the way back runs for him even with death=wait
+  FlowLocName: string;                      // do=loc <name>: the location switched by the flow (survives the states)
   CfCorner: boolean;                        // corner=1 (Farm type): the gathered pack is led behind a corner first
 
   // ---------- ctl: an outside controller / the AI (cfg\<tag>.cmd -> the "ctl" block of the state json) ----------
@@ -939,6 +942,9 @@ begin
   FlowRadius := 0;
   FlowAncX := 0;
   FlowAncY := 0;
+  FlowTownGo := false;
+  FlowWentTown := false;
+  FlowLocName := '';
   CfCorner := false;
   CtlSeq := '';
   CtlPend := '';
@@ -5518,6 +5524,48 @@ begin
   end;
 end;
 
+// do=loc <name>: the LOCATION switches - the map, geo and way come from cfg\loc-<name>.pve (only
+// its location keys; the fight stays as it is). The far-from-map machinery then drives him there
+// by the new map's own way. The switch survives the states (another "loc" switches again)
+procedure FlowApplyLoc(Name: string);
+var L: TStringList;
+  i, p: integer;
+  S, K, V, OldGrid: string;
+begin
+  if LowerCase(Name) = LowerCase(FlowLocName) then exit;
+  L := TStringList.Create;
+  if not ReadText(Script.Path + 'cfg\loc-' + Name + '.pve', L) then begin
+    L.Free;
+    Say('[Flow]', 'loc ' + Name + ': no cfg\loc-' + Name + '.pve', 128);
+    exit;
+  end;
+  OldGrid := CfGrid;
+  for i := 0 to L.Count - 1 do begin
+    S := Trim(L[i]);
+    if (S = '') or (Copy(S, 1, 1) = '#') then continue;
+    p := Pos('=', S);
+    if p < 2 then continue;
+    K := LowerCase(Trim(Copy(S, 1, p - 1)));
+    V := Trim(Copy(S, p + 1, Length(S)));
+    if K = 'grid' then CfGrid := V
+    else if K = 'grid_ver' then CfGridVer := V
+    else if K = 'geo' then CfGeo := V = '1'
+    else if K = 'geo_slope' then CfGeoSlope := Clamp(StrToIntDef(V, 40), 16, 64)
+    else if K = 'roam' then CfRoam := V = '1'
+    else if K = 'radius' then CfRadius := Clamp(StrToIntDef(V, 900), 100, 20000);
+  end;
+  L.Free;
+  FlowLocName := Name;
+  Say('[Flow]', 'location "' + Name + '": the map ' + CfGrid, 0);
+  if CfGrid <> OldGrid then HaveRet := false;
+  ScanMapK();
+  GeoSeq := '';
+  GeoLoadedSeq := '';
+  MapWanted := true;
+  CurTarget := 0;
+  RoamOn := false;
+end;
+
 // enter state k: fresh overrides, the do= lines run (say / alert fire once here)
 procedure FlowEnter(k: integer);
 var i, n, Sp: integer;
@@ -5562,6 +5610,11 @@ begin
         Say('[Flow]', 'spot ' + IntToStr(Sp + 1) + ' of ' + IntToStr(SpotN), 0);
       end else Say('[Flow]', 'spot ' + A + ': the map has no such farm spot (F)', 128);
     end
+    else if Verb = 'town' then begin
+      FlowTownGo := true;                    // the trip fires once, right on the next farm tick
+      FlowWentTown := true;                  // ... and the way back runs even with death=wait
+    end
+    else if Verb = 'loc' then FlowApplyLoc(A)
     else if Verb = 'say' then Say('[Flow]', A, 0)
     else if Verb = 'alert' then Alert('[Flow]', A, 'msg.wav')
     else Say('[Flow]', 'unknown do "' + D + '" in state ' + FlowStId[k], 128);
@@ -5693,7 +5746,8 @@ begin
     else result := GetTickCount - FlowClearSince >= cardinal(A) * 1000;
   end
   else if W = 'kills' then result := Kills - FlowKills0 >= A
-  else if W = 'pm' then result := PmCount > FlowPm0;
+  else if W = 'pm' then result := PmCount > FlowPm0
+  else if W = 'back' then result := MapOk and (not FarFromMap()) and (not FlowTownGo);
 end;
 
 // the pending outside command (the AI wrote cfg\<tag>.cmd; CtlTick parsed it): done here, in the
@@ -5778,6 +5832,17 @@ begin
     What := 'flow ' + FlowStId[FlowCur] + ': standing by';
     exit;                                   // a mob hitting us is still fought (the check above)
   end;
+  // do=town: the trip itself, once - the teleport, the buffer, the supplies; the far-from-map
+  // machinery below then drives him back by the map's way (FlowWentTown keeps it on)
+  if FlowTownGo then begin
+    FlowTownGo := false;
+    Say('[Flow]', 'To town: the buffer and the supplies', 0);
+    if TeleportToAden() then begin
+      TownBuff();
+      BuySupplies();
+    end else Say('[Flow]', 'could not reach the town', 128);
+    exit;
+  end;
   // the start / up again: the watched buff missing and nothing hits us - the buffer's bypasses right here, before the
   // rail, the runs and the mobs (far from the map with the way back on: the way back buffs in town)
   if StartBuff then begin
@@ -5799,11 +5864,12 @@ begin
   end;
   // far from the map (up in town after a death, started in town): back to the spot, or a pause - no run across the world
   if (GetTickCount >= ReturnAfter) and FarFromMap() then begin
-    if CfDeath = 'return' then begin
+    if (CfDeath = 'return') or FlowWentTown then begin
       if not ReturnToSpot() then ReturnAfter := GetTickCount + 10000;
     end else PauseRun('far from the map - bring the character there, or Alerts: When I die = back to the spot');
     exit;
   end;
+  if MapOk and (not FarFromMap()) then FlowWentTown := false;   // home again: the flow's trip is over
   CheckCasts();
   CheckWeapon();
   try
