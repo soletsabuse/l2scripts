@@ -413,6 +413,7 @@ var
   SeenChamps, SeenPlayers: array of integer;
   LastChampionCheck, LastPlayerCheck: cardinal;
   AlertSeq: integer;
+  SoftErr: integer;                         // races with the bot's thread caught by the try belts: a skipped tick, not a dead script
   CfPmAlert: boolean;                       // pm_alert: an incoming private message -> alert
   CfChatAlert: integer;                     // chat_alert: a player this close wrote in the white chat (0 = off)
   EvPmMax, EvChatMax: cardinal;             // highest history OIDs already seen (old lines are no events)
@@ -1011,6 +1012,7 @@ begin
   SniffSeenAt := 0;
   SniffChkAt := 0;
   PmCount := 0;
+  SoftErr := 0;
   CfFlow := '';
   FlowFile := '';
   FlowRaw := '';
@@ -2319,7 +2321,8 @@ begin
   if LastRule >= 0 then T := RuName[LastRule];
   L.Add(' "run": {"on": ' + JBool(RunOn) + ', "id": ' + JStr(SeenRunId) + ', "phase": ' + JStr(Phase) + ', "what": ' + JStr(What) +
     ', "secs": ' + IntToStr(Secs) + ', "kills": ' + IntToStr(Kills) + ', "started": ' + JStr(RunStartTxt) +
-    ', "last_rule": ' + JStr(T) + ', "alert_seq": ' + IntToStr(AlertSeq) + ', "alert": ' + JStr(AlertTxt) + '},');
+    ', "last_rule": ' + JStr(T) + ', "alert_seq": ' + IntToStr(AlertSeq) + ', "alert": ' + JStr(AlertTxt) +
+    ', "soft_err": ' + IntToStr(SoftErr) + '},');
   S := '"dead": false';
   if User.Dead then S := '"dead": true';
   L.Add(' "me": {"hp": ' + IntToStr(User.HP) + ', "mp": ' + IntToStr(User.MP) + ', "cp": ' + IntToStr(User.CP) +
@@ -2914,16 +2917,30 @@ begin
     if MapWanted then LoadMap();     // blocking runs too: the geo window keeps up while we travel
   end;
   CheckFriends();                    // the global never-alert list (friends.pve), re-read when changed
-  ChatTick();                        // PM / white chat alerts: on pause and in blocking runs too
+  // the try belts: the game lists live in the bot's thread and a read can catch a freed item at
+  // any moment - a caught race skips ONE tick instead of killing the whole script
+  try
+    ChatTick();                      // PM / white chat alerts: on pause and in blocking runs too
+  except
+    Inc(SoftErr);
+  end;
   SniffTick();                       // the bypass sniffer only while the Tools page is open
   CtlTick();                         // the outside controller's command file (run by the flow's tick)
   if GetTickCount - LiveAt >= LIVE_MS then begin
     LiveAt := GetTickCount;
-    LiveTick();
+    try
+      LiveTick();
+    except
+      Inc(SoftErr);
+    end;
   end;
   if GetTickCount - StateAt >= STATE_MS then begin
     StateAt := GetTickCount;
-    DumpState();
+    try
+      DumpState();
+    except
+      Inc(SoftErr);
+    end;
   end;
   LogTick();
 end;
@@ -5824,7 +5841,11 @@ var OID, r, RS, RU, RD, UX, UY: integer;
 begin
   Phase := 'farm';
   // the flow's state machine looks first: transitions, the outside (AI) commands, the overrides
-  FlowTick();
+  try
+    FlowTick();
+  except
+    Inc(SoftErr);
+  end;
   if FlowPause and (not AnyOnUs()) then begin
     Phase := 'flow';
     What := 'flow ' + FlowStId[FlowCur] + ': standing by';
@@ -5858,8 +5879,12 @@ begin
   end;
   CheckCasts();
   CheckWeapon();
-  ChampionTick();
-  PlayerTick();
+  try
+    ChampionTick();
+    PlayerTick();
+  except
+    Inc(SoftErr);
+  end;
   // the watched buff low the hold time in a row -> rebuff (a moment without it in the list is no rebuff)
   if BuffLow() then begin
     if not LowOn then begin
