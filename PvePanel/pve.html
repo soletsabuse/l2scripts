@@ -2078,7 +2078,7 @@ const FLOW_DO = {
   farm: { a: 'solo | pack | rooms', d: 'the farm mode while in this state' },
   corner: { a: '0 | 1', d: 'the gathered pack is led behind a corner first' },
   pause: { a: '', d: 'stand by: no farm (mobs hitting us are still fought, alerts stay on)' },
-  spot: { a: 'k', d: "farm round the map's F-spot #k (0-based); the roam re-aims at it" },
+  spot: { a: 'k | next', d: "farm round the map's F-spot #k (0-based); 'next' steps to the NEXT star each time the state is entered - a self-loop walks them all, however many are drawn" },
   radius: { a: 'units', d: "targets only this close to the state's spot" },
   pull_size: { a: 'n', d: 'gather this many mobs in this state' },
   roam: { a: '0 | 1', d: 'walk the spots when idle (overrides the Map page)' },

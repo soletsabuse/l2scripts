@@ -5548,13 +5548,18 @@ begin
     else if Verb = 'pull_size' then FlowPullSize := Clamp(StrToIntDef(A, 0), 0, 99)
     else if Verb = 'radius' then FlowRadius := Clamp(StrToIntDef(A, 0), 0, 20000)
     else if Verb = 'spot' then begin
-      Sp := StrToIntDef(A, -1);
+      if LowerCase(A) = 'next' then begin      // the round of ALL the map's stars: a self-loop
+        Sp := -1;                              // transition re-enters the state and steps here
+        if SpotN > 0 then Sp := (SpotIdx + 1) mod SpotN;
+        if Sp < 0 then Sp := -1;
+      end else Sp := StrToIntDef(A, -1);
       if (Sp >= 0) and (Sp < SpotN) then begin
         FlowSpot := Sp;
         SpotIdx := Sp;
         FlowAncX := SpotX[Sp];
         FlowAncY := SpotY[Sp];
         RoamOn := false;                       // the roam re-aims at the new spot
+        Say('[Flow]', 'spot ' + IntToStr(Sp + 1) + ' of ' + IntToStr(SpotN), 0);
       end else Say('[Flow]', 'spot ' + A + ': the map has no such farm spot (F)', 128);
     end
     else if Verb = 'say' then Say('[Flow]', A, 0)
