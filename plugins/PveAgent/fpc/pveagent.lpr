@@ -368,6 +368,16 @@ var
   PendSince: Cardinal = 0;
   PendTries: Integer = 0;
 
+function UnixMs: Int64;
+var
+  ft: TFileTime;
+  v: Int64;
+begin
+  GetSystemTimeAsFileTime(ft);
+  v := (Int64(ft.dwHighDateTime) shl 32) or ft.dwLowDateTime;
+  Result := (v - 116444736000000000) div 10000;
+end;
+
 // no Sleep here, ever: this runs inside the host's own callback thread
 procedure RunCmd;
 var
@@ -385,8 +395,12 @@ begin
     Seq := Fld(S, 0);
     if (Seq <> '') and (Seq <> DoneSeq) then begin
       DoneSeq := Seq;
-      Act := Fld(S, 1);
-      HW := StrToIntDef(string(Fld(S, 2)), 0);
+      // the seq is the panel's unix ms: an old command must NEVER replay (a re-initialized
+      // agent that lost its baseline once re-ran a start and killed a travelling script)
+      if UnixMs - StrToInt64Def(string(Seq), 0) <= 60000 then begin
+        Act := Fld(S, 1);
+        HW := StrToIntDef(string(Fld(S, 2)), 0);
+      end;
     end;
   end;
   if (Act = '') and (PendHwnd <> 0) then begin               // the start in progress from a tick ago

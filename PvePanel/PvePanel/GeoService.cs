@@ -58,6 +58,7 @@ namespace PvePanel
 
         static void Scan()
         {
+            SweepStaleCmd();
             string[] reqs;
             try { reqs = Directory.GetFiles(Paths.CfgDir, "geo_*.req"); }
             catch (IOException) { return; }
@@ -399,6 +400,25 @@ namespace PvePanel
             }
             try { PveServer.WriteSwap(Path.Combine(Paths.NavDir, "geo_" + tag + ".navgrid"), Encoding.ASCII.GetBytes(sb.ToString())); }
             catch (Exception e) { Log("write: " + e.Message); }
+        }
+
+        /// <summary>A stale agent.cmd is a replay bomb: a re-initialized window agent that lost its
+        /// baseline would run the old command again and kill a travelling script. The seq is unix ms -
+        /// anything older than a minute is swept.</summary>
+        static void SweepStaleCmd()
+        {
+            var cp = Path.Combine(Paths.PveDir, "agent.cmd");
+            try
+            {
+                if (!File.Exists(cp)) return;
+                string first;
+                using (var sr = new StreamReader(cp)) first = sr.ReadLine() ?? "";
+                var p = first.IndexOf('|');
+                if (p > 0 && long.TryParse(first.Substring(0, p), out var seqMs)
+                    && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - seqMs > 60000)
+                    File.Delete(cp);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is FormatException) { }
         }
 
         /// <summary>The layer of the cell nearest to refZ within maxD, with its NSWE. False = none there.</summary>
