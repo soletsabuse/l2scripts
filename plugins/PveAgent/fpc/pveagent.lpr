@@ -1,10 +1,13 @@
 library pveagent;
 
 { PveAgent built with Free Pascal (no Delphi needed) - the bridge between the PvE panel and
-  the windows of this Adrenaline. Turn it on in ONE window (the bot's Plugins menu): it writes
-  the list of all windows into Library\PvePanel\agent.json every second and executes the panel's
-  clicks from Library\PvePanel\agent.cmd ("seq|start|hwnd" / "seq|stop|hwnd"). It starts NOTHING
-  by itself. Unlike winagent.txt it does not occupy a script slot: pve.txt can run in its window.
+  the windows of this Adrenaline. Turn it on in ONE window (the bot's Plugins menu) - the ONLY
+  manual step: it writes the list of all windows into Library\PvePanel\agent.json every second
+  and executes the panel's clicks from Library\PvePanel\agent.cmd ("seq|start|hwnd" /
+  "seq|stop|hwnd"). It starts NOTHING by itself. It does not occupy a script slot: pve.txt can
+  run in its window. All host work happens inside the host's OWN callbacks (OnPacket and co,
+  throttled to one tick a second) - a private thread poking the Delphi host crashed the process,
+  so there is none; the ticks (and so agent.json) flow while the window is in the game.
 
   The ABI care (the host is 32-bit Delphi, we are FPC):
   - interface calls use the Borland register convention, which FPC's own `register` matches on i386;
@@ -170,16 +173,19 @@ begin
 end;
 
 // ===================== the agent =====================
+// No thread of our own: the host's objects are touched ONLY inside the host's own callbacks
+// (OnPacket / OnAction / OnCliPacket fire while the game runs) - a private thread poking the
+// Delphi host crashed the whole process. The tick throttles itself to once a second.
 
 var
   GEngine: Pointer = nil;                     // IL2Control of the window the plugin is on (host-owned)
   AgentHwnd: LongWord = 0;
-  Worker: THandle = 0;
-  WorkerId: TThreadID;
-  StopFlag: Boolean = False;
+  StopFlag: Boolean = True;
   DoneSeq: UnicodeString = '';
   SaidHello: Boolean = False;
   _PluginProc: Pointer = nil;
+  InTick: LongInt = 0;                        // the callbacks come from several host threads
+  LastTick: Cardinal = 0;
 
   // the nick / script path per window, re-read rarely (host strings are only referenced, never freed)
   CcHwnd: array[0..63] of LongWord;
@@ -351,86 +357,56 @@ begin
     end;
 end;
 
-// ----- starting a script: three ways tried in turn, each logged (the plugin API's ScriptLoad
-// may be a no-op depending on the host build; the last resort runs inside the host MAIN thread) -----
-var
-  GStartBot: Pointer = nil;
-  GPanelPve: UnicodeString = '';
-
-function MainStart(P: Pointer): Integer;       // called by the host inside its main thread (MainProc)
-begin
-  Result := 0;
-  if GStartBot = nil then Exit;
-  if IBot(GStartBot).ScriptLoad(HostStr(GPanelPve, 0)) then begin
-    IBot(GStartBot).ScriptRun;
-    Result := 1;
-  end;
-end;
-
+// ----- starting a script: load + run from the host's own callback thread (the private-thread
+// call was what silently failed); ScriptReplace stands in when the load says no -----
 procedure StartScript(BP: Pointer; const Nick: UnicodeString);
 var
   ok: Boolean;
-  r, w: Integer;
-
-  function Started: Boolean;
-  var
-    w2: Integer;
-  begin
-    w2 := 0;
-    while w2 < 2500 do begin
-      if IBot(BP).ScriptStatus <> 0 then Exit(True);         // compiling / running
-      Sleep(100);
-      Inc(w2, 100);
-    end;
-    Result := False;
-  end;
-
+  PvePath: UnicodeString;
 begin
-  GPanelPve := PanelDir + 'pve.txt';
-  ok := IBot(BP).ScriptLoad(HostStr(GPanelPve, 0));
-  IBot(BP).ScriptRun;
-  SayMsg('PveAgent', '1 load=' + IntToStr(Ord(ok)) + ' status=' + IntToStr(IBot(BP).ScriptStatus));
-  if Started then begin
-    SayMsg('PveAgent', 'pve.txt is on (' + Nick + ')');
-    Exit;
-  end;
-  ok := IBot(BP).ScriptReplace(HostStr(GPanelPve, 0));
-  SayMsg('PveAgent', '2 replace=' + IntToStr(Ord(ok)) + ' status=' + IntToStr(IBot(BP).ScriptStatus));
-  if Started then begin
-    SayMsg('PveAgent', 'pve.txt is on (' + Nick + ')');
-    Exit;
-  end;
-  GStartBot := BP;
-  r := IBot(BP).MainProc(@MainStart, nil);
-  w := 0;
-  while (GStartBot <> nil) and (w < 3000) do begin           // in case MainProc queues the call
-    if IBot(BP).ScriptStatus <> 0 then Break;
-    Sleep(100);
-    Inc(w, 100);
-  end;
-  SayMsg('PveAgent', '3 mainproc=' + IntToStr(r) + ' status=' + IntToStr(IBot(BP).ScriptStatus));
-  GStartBot := nil;
-  if Started then SayMsg('PveAgent', 'pve.txt is on (' + Nick + ')')
-  else SayMsg('PveAgent', 'pve.txt did NOT start on ' + Nick + ' - send this log');
+  PvePath := PanelDir + 'pve.txt';
+  ok := IBot(BP).ScriptLoad(HostStr(PvePath, 0));
+  if ok then IBot(BP).ScriptRun
+  else ok := IBot(BP).ScriptReplace(HostStr(PvePath, 0));
+  SayMsg('PveAgent', 'start pve.txt on ' + Nick + ': ' + IntToStr(Ord(ok)) +
+    ' (status ' + IntToStr(IBot(BP).ScriptStatus) + ')');
 end;
 
+var
+  PendHwnd: LongWord = 0;                     // a start waiting for the old script to stop (no Sleep
+  PendSince: Cardinal = 0;                    // in a host callback: the stop ripens between the ticks)
+
+// no Sleep here, ever: this runs inside the host's own callback thread
 procedure RunCmd;
 var
   S, Seq, Act: UnicodeString;
   HW: LongWord;
   LP, BP: Pointer;
-  n, i, Waited: Integer;
+  n, i: Integer;
   Found: Boolean;
 begin
   if GEngine = nil then Exit;
   S := ReadFirstLine(PanelDir + 'agent.cmd');
-  if S = '' then Exit;
-  Seq := Fld(S, 0);
-  if (Seq = '') or (Seq = DoneSeq) then Exit;
-  DoneSeq := Seq;
-  Act := Fld(S, 1);
-  HW := StrToIntDef(string(Fld(S, 2)), 0);
-  if HW = 0 then Exit;
+  Act := '';
+  HW := 0;
+  if S <> '' then begin
+    Seq := Fld(S, 0);
+    if (Seq <> '') and (Seq <> DoneSeq) then begin
+      DoneSeq := Seq;
+      Act := Fld(S, 1);
+      HW := StrToIntDef(string(Fld(S, 2)), 0);
+    end;
+  end;
+  if (Act = '') and (PendHwnd <> 0) then begin               // the ripening start from a tick ago
+    if GetTickCount - PendSince > 8000 then begin
+      SayMsg('PveAgent', 'the old script did not stop - start dropped');
+      PendHwnd := 0;
+      Exit;
+    end;
+    Act := 'start';
+    HW := PendHwnd;
+  end;
+  if (Act = '') or (HW = 0) then Exit;
   LP := nil;
   IL2Control(GEngine).IGetBotList(LP);
   if LP = nil then Exit;
@@ -443,17 +419,18 @@ begin
     if (not Found) and (IBot(BP).GetGameWindow = HW) then begin
       Found := True;
       if Act = 'start' then begin
-        if IBot(BP).ScriptStatus <> 0 then begin             // ssStopped = 0
+        if IBot(BP).ScriptStatus <> 0 then begin             // ssStopped = 0: stop now, start next tick
           IBot(BP).ScriptStop;
-          Waited := 0;
-          while (IBot(BP).ScriptStatus <> 0) and (Waited < 3000) do begin
-            Sleep(50);
-            Inc(Waited, 50);
+          if PendHwnd = 0 then begin
+            PendHwnd := HW;
+            PendSince := GetTickCount;
           end;
+        end else begin
+          PendHwnd := 0;
+          StartScript(BP, CcNick[CacheIdx(HW)]);
         end;
-        if IBot(BP).ScriptStatus = 0 then StartScript(BP, CcNick[CacheIdx(HW)])
-        else SayMsg('PveAgent', 'the old script did not stop');
       end else if Act = 'stop' then begin
+        PendHwnd := 0;
         IBot(BP).ScriptStop;
         SayMsg('PveAgent', 'script stopped on ' + CcNick[CacheIdx(HW)]);
       end;
@@ -463,28 +440,26 @@ begin
   RelIntf(LP);
 end;
 
-function WorkThread(P: Pointer): PtrInt;
-var
-  Waited: Integer;
+// one agent tick, at most once a second, never two at once; called from the host's callbacks
+// (packets flow while the game runs) - the host's objects are only ever touched on its threads
+procedure TryTick;
 begin
-  Result := 0;
-  while not StopFlag do begin
+  if StopFlag or (GEngine = nil) then Exit;
+  if GetTickCount - LastTick < 1000 then Exit;
+  if InterlockedExchange(InTick, 1) <> 0 then Exit;
+  LastTick := GetTickCount;
+  try
     try
-      if GEngine <> nil then begin
-        Scan(True);
-        RunCmd;
-        if (not SaidHello) and (StrFlavor <> sfUnknown) then begin
-          SaidHello := True;
-          SayMsg('PveAgent', 'watching the windows for the PvE panel (' + PanelDir + ')');
-        end;
+      Scan(True);
+      RunCmd;
+      if (not SaidHello) and (StrFlavor <> sfUnknown) then begin
+        SaidHello := True;
+        SayMsg('PveAgent', 'watching the windows for the PvE panel (' + PanelDir + ')');
       end;
     except
     end;
-    Waited := 0;
-    while (Waited < 1000) and not StopFlag do begin
-      Sleep(100);
-      Inc(Waited, 100);
-    end;
+  finally
+    InterlockedExchange(InTick, 0);
   end;
 end;
 
@@ -493,22 +468,15 @@ end;
 function StartPlugin(AppHandle: Cardinal; PProc: Pointer): Cardinal; stdcall;
 begin
   _PluginProc := PProc;
-  if Worker = 0 then begin
-    StopFlag := False;
-    DoneSeq := Fld(ReadFirstLine(PanelDir + 'agent.cmd'), 0);   // an old command is not executed
-    Worker := BeginThread(nil, 0, @WorkThread, nil, 0, WorkerId);
-  end;
+  DoneSeq := Fld(ReadFirstLine(PanelDir + 'agent.cmd'), 0);   // an old command is not executed
+  PendHwnd := 0;
+  StopFlag := False;
   Result := 1;
 end;
 
 function StopPlugin: Boolean; stdcall;
 begin
   StopFlag := True;
-  if Worker <> 0 then begin
-    WaitForSingleObject(Worker, 5000);
-    CloseHandle(Worker);
-    Worker := 0;
-  end;
   Result := True;
 end;
 
@@ -520,19 +488,22 @@ end;
 function InitControl(AEngine: Pointer): THandle; stdcall;
 begin
   GEngine := AEngine;
-  Result := WorkerId;
+  Result := 1;
 end;
 
 procedure OnAction(Action: Integer; P1, P2: Pointer); stdcall;
 begin
+  TryTick;
 end;
 
 procedure OnPacket(ID1, ID2: Cardinal; Data: Pointer; Size: Word); stdcall;
 begin
+  TryTick;
 end;
 
 procedure OnCliPacket(ID1, ID2: Cardinal; Data: Pointer; Size: Word); stdcall;
 begin
+  TryTick;
 end;
 
 function OnEntry(var prm): Boolean;
