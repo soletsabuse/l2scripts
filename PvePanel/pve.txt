@@ -32,6 +32,7 @@ const
   // geodata movement (geo=1, no drawn map): the panel cuts windows out of PvePanel\data\geodata
   GEO_HALF          = 4000;      // the window: this far each way round the character (500x500 cells of 16)
   GEO_EDGE          = 2600;      // this far from the window's centre: the next window is asked for
+  GEO_LOOK          = 1500;      // look-ahead: this far from the window's center and still running outward -> the next window is asked EARLY
   GEO_ZDIFF         = 300;       // the floor changed this much: a window for the new floor
 
   TG_MOB            = 0;         // a rule is cast at: the mob we fight ...
@@ -383,6 +384,8 @@ var
   PullWarned: boolean;                      // "no such skill" said once
   MapGeoFar: boolean;                       // the loaded geo window says the zone is beyond its reach (K geo_far)
   GeoZAt: cardinal;                         // the z off the window's floor since (0 = not): a flicker is no re-ask
+  GeoDPrev: integer;                        // look-ahead: the dist from the window's center a moment ago
+  GeoLookAt: cardinal;                      // ... measured then (sustained outward run = ask early)
   PullMassAt: cardinal;                     // the mass taunt last cast at (its own PULL_AGGRO_MS spacing)
   MassWarned: boolean;                      // "no such mass skill" said once
   PkFOID, PkFX, PkFY: array[0..199] of integer;  // smart pull: the free mobs of this tick (oid, x, y)
@@ -940,6 +943,8 @@ begin
   MapGeoSlope := 0;
   MapGeoFar := false;
   GeoZAt := 0;
+  GeoDPrev := 0;
+  GeoLookAt := 0;
   HaveRet := false;
   GeoSeq := '';
   GeoLoadedSeq := '';
@@ -2800,7 +2805,7 @@ end;
 // ask the panel for the walkable window round us; load it once built; a new one when the character
 // nears the edge or changes the floor. The request file survives a panel restart: picked up then.
 procedure GeoTick();
-var UX, UY, UZ: integer;
+var UX, UY, UZ, i: integer;
   L: TStringList;
   S: string;
   Need: boolean;
@@ -2812,6 +2817,17 @@ begin
   UZ := User.Z;
   Need := GeoSeq = '';
   if not Need then Need := Dist2D(GeoCX, GeoCY) > GEO_EDGE;
+  // the look-ahead (the seams of a long run): 1500+ from the center and still running OUTWARD -
+  // the next window is asked for now and loads while the old one still carries him; standing at
+  // the edge till GEO_EDGE was the "stops like a statue" of every long leg
+  if (not Need) and MapOk and (GeoLoadedSeq = GeoSeq) then begin
+    if GetTickCount - GeoLookAt > 1500 then begin
+      i := Dist2D(GeoCX, GeoCY);
+      if (i > GEO_LOOK) and (GeoDPrev > 0) and (i - GeoDPrev > 120) then Need := true;
+      GeoDPrev := i;
+      GeoLookAt := GetTickCount;
+    end;
+  end else GeoDPrev := 0;
   // the z of another floor (the client flips layers under a roof / on stairs): re-ask only when it holds
   if (not Need) and (Abs(UZ - GeoCZ) > GEO_ZDIFF) then begin
     if GeoZAt = 0 then GeoZAt := GetTickCount
