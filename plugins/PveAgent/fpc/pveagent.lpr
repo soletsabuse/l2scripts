@@ -186,6 +186,8 @@ var
   _PluginProc: Pointer = nil;
   InTick: LongInt = 0;                        // the callbacks come from several host threads
   LastTick: Cardinal = 0;
+  GTicks: Cardinal = 0;                       // agent ticks done (the ShowPlugin diagnostics)
+  GTimer: UINT_PTR = 0;                       // the host-main-thread timer that drives the ticks
 
   // the nick / script path per window, re-read rarely (host strings are only referenced, never freed)
   CcHwnd: array[0..63] of LongWord;
@@ -448,6 +450,7 @@ begin
   if GetTickCount - LastTick < 1000 then Exit;
   if InterlockedExchange(InTick, 1) <> 0 then Exit;
   LastTick := GetTickCount;
+  Inc(GTicks);
   try
     try
       Scan(True);
@@ -463,6 +466,14 @@ begin
   end;
 end;
 
+// the driver: a plain Windows timer made in StartPlugin - the host calls that from its UI
+// thread, so the VCL message loop fires this in the HOST MAIN THREAD once a second (the
+// OnPacket callbacks may never come to a plugin; this one always ticks)
+procedure TimerProc(Wnd: HWND; Msg: UINT; Id: UINT_PTR; Time: DWORD); stdcall;
+begin
+  TryTick;
+end;
+
 // ===================== the plugin exports =====================
 
 function StartPlugin(AppHandle: Cardinal; PProc: Pointer): Cardinal; stdcall;
@@ -471,17 +482,30 @@ begin
   DoneSeq := Fld(ReadFirstLine(PanelDir + 'agent.cmd'), 0);   // an old command is not executed
   PendHwnd := 0;
   StopFlag := False;
+  if GTimer = 0 then GTimer := SetTimer(0, 0, 1000, @TimerProc);
   Result := 1;
 end;
 
 function StopPlugin: Boolean; stdcall;
 begin
   StopFlag := True;
+  if GTimer <> 0 then begin
+    KillTimer(0, GTimer);
+    GTimer := 0;
+  end;
   Result := True;
 end;
 
 procedure ShowPlugin; stdcall;
+var
+  S: UnicodeString;
 begin
+  // the diagnostics that need nothing from the host: a double click always answers
+  S := 'PveAgent v3.1' + #13#10 +
+    'ticks: ' + IntToStr(GTicks) + ' (timer ' + IntToStr(Ord(GTimer <> 0)) + ')' + #13#10 +
+    'engine: ' + IntToStr(Ord(GEngine <> nil)) + ', stopped: ' + IntToStr(Ord(StopFlag)) + #13#10 +
+    'panel: ' + PanelDir;
+  MessageBoxW(0, PWideChar(S), 'PveAgent', MB_OK);
   SayMsg('PveAgent', 'the bridge for the PvE panel: ' + PanelDir + 'agent.json');
 end;
 
