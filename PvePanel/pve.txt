@@ -610,6 +610,7 @@ begin
   Best := 601;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if NpcList(i).Dead then continue;
     NX := NpcList(i).X;
     NY := NpcList(i).Y;
@@ -1508,6 +1509,8 @@ var j, P: integer;
 begin
   result := false;
   for j := 0 to PetList.Count - 1 do begin
+    if j >= PetList.Count then break;
+    if PetList(j) = nil then continue;
     P := PetList(j).OID;
     if P = OID then begin
       result := true;
@@ -1925,6 +1928,7 @@ begin
   SetLength(Cur, 0);
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if NpcList(i).Dead or IgnoredNpc(i) then continue;
     MaxHP := NpcList(i).MaxHP;
     if MaxHP <= CfChampHP then continue;
@@ -1962,6 +1966,7 @@ begin
   SetLength(Cur, 0);
   for i := 0 to CharList.Count - 1 do begin
     if i >= CharList.Count then break;
+    if CharList(i) = nil then continue;
     OID := CharList(i).OID;
     if OID = User.OID then continue;
     if CharList(i).IsMember then continue;
@@ -2121,6 +2126,7 @@ begin
   if ShootOk and (ShootOID <> 0) and (ShootOID = ApprOID) then L.Add('H ' + IntToStr(ShootX) + ' ' + IntToStr(ShootY));
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if NpcList(i).Dead then continue;
     NX := NpcList(i).X;
     NY := NpcList(i).Y;
@@ -2135,6 +2141,7 @@ begin
   end;
   for i := 0 to CharList.Count - 1 do begin
     if i >= CharList.Count then break;
+    if CharList(i) = nil then continue;
     if CharList(i).OID = User.OID then continue;
     NX := CharList(i).X;
     NY := CharList(i).Y;
@@ -2154,6 +2161,7 @@ begin
   n := 0;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if NpcList(i).Dead or IgnoredNpc(i) then continue;
     NX := NpcList(i).X;
     NY := NpcList(i).Y;
@@ -3005,6 +3013,7 @@ begin
   T := GetTickCount;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     OID := NpcList(i).OID;
     Found := false;
     for k := 0 to 255 do
@@ -3065,6 +3074,7 @@ begin
   result := 0;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if NpcList(i).Dead then continue;
     if IgnoredNpc(i) then continue;
     if MobPrio(NpcList(i).ID) >= 9 then continue;
@@ -3087,6 +3097,7 @@ begin
   if not CfRoomPlayers then exit;
   for i := 0 to CharList.Count - 1 do begin
     if i >= CharList.Count then break;
+    if CharList(i) = nil then continue;
     if CharList(i).Dead then continue;
     CX := CharList(i).X;
     CY := CharList(i).Y;
@@ -3255,6 +3266,7 @@ begin
     BestSc := 0;
     for i := 0 to NpcList.Count - 1 do begin
       if i >= NpcList.Count then break;
+      if NpcList(i) = nil then continue;
       if not IsOnUs(i) then continue;
       Sc := MobScore(i);
       if (BestI < 0) or (Sc < BestSc) then begin
@@ -3284,6 +3296,7 @@ begin
   FcN := 0;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if not (Takeable(i) or ((not CfOnUsFirst) and IsOnUs(i))) then continue;
     if CfMapHunt and MapOk and MobFar(i) and (not IsOnUs(i)) then begin
       Sc := FarScore(i);
@@ -3352,6 +3365,7 @@ begin
   end else if not TgtPos(OID, CX, CY, CZ) then exit;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if NpcList(i).Dead or IgnoredNpc(i) then continue;
     if Aggro and (not MobOnUs(i)) then continue;
     NX := NpcList(i).X;
@@ -3987,6 +4001,7 @@ begin
   BestHP := MaxInt;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if not HitsUs(i) then continue;
     HP := NpcList(i).CurHP;
     if HP < BestHP then begin
@@ -4244,6 +4259,7 @@ begin
   SetLength(NewTime, 0);
   for i := 0 to CharList.Count - 1 do begin
     if i >= CharList.Count then break;
+    if CharList(i) = nil then continue;
     OID := CharList(i).OID;
     if OID = User.OID then continue;
     if CharList(i).Dead or CharList(i).IsMember then continue;
@@ -4576,6 +4592,7 @@ begin
   if ID <= 0 then exit;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if (NpcList(i).ID = ID) and (not NpcList(i).Dead) then begin
       result := true;
       exit;
@@ -4611,6 +4628,7 @@ begin
       NpcOID := 0;
       for i := 0 to NpcList.Count - 1 do begin
         if i >= NpcList.Count then break;
+        if NpcList(i) = nil then continue;
         if NpcList(i).ID = Npc then begin
           NpcOID := NpcList(i).OID;
           break;
@@ -4768,6 +4786,7 @@ begin
   result := false;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if IsOnUs(i) then begin
       result := true;
       exit;
@@ -4899,6 +4918,7 @@ begin
   result := 0;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if IsOnUs(i) then Inc(result);
   end;
 end;
@@ -4977,6 +4997,7 @@ begin
   Cnt := 0;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if not IsOnUs(i) then continue;
     NX := NpcList(i).X;
     NY := NpcList(i).Y;
@@ -5434,6 +5455,7 @@ begin
   BestO := 0; BestON := -1; BestOD := 0;     // ... and the best that is NOT the current target
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;
+    if NpcList(i) = nil then continue;
     if not IsOnUs(i) then continue;
     NX := NpcList(i).X;
     NY := NpcList(i).Y;
@@ -5443,6 +5465,7 @@ begin
     N := 0;                                  // the aggro mobs the swing through this one would catch
     for j := 0 to NpcList.Count - 1 do begin
       if j >= NpcList.Count then break;
+      if NpcList(j) = nil then continue;
       if not IsOnUs(j) then continue;
       JX := NpcList(j).X;
       JY := NpcList(j).Y;
