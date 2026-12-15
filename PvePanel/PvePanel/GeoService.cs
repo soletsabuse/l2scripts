@@ -277,11 +277,12 @@ namespace PvePanel
             // the character outside the zone: the corridor along the BFS parents from him to the nearest
             // reached zone cell stays walkable - the roam anchor below pulls him along it into the zone
             bool[]? corr = null;
-            bool far = false;
+            bool far = false, outsideZone = false;
             int farX = 0, farY = 0;
             int ccx = Math.Min(w - 1, Math.Max(0, (x - x0) / Cell)), ccy = Math.Min(h - 1, Math.Max(0, (y - y0) / Cell));
             if (inside != null && !inside[ccy * w + ccx])
             {
+                outsideZone = true;
                 int target = -1;
                 for (int k = 0; k < qt; k++)
                     if (inside[queue[k]] ) { target = queue[k]; break; }   // BFS order: the nearest zone cell
@@ -368,6 +369,8 @@ namespace PvePanel
             }
             if (B != null)
                 foreach (var ln in B.Extras) sb.Append(ln).Append("\r\n");   // teleport, rooms, spots, safe, rails, nodes
+            if (outsideZone)
+                sb.Append("K geo_out 1\r\n");   // travelling: the bot takes NO new targets out here
             if (far)
             {
                 sb.Append("K geo_far 1\r\n");

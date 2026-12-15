@@ -376,6 +376,7 @@ var
   PullGainAt, PullCastAt: cardinal;
   PullWarned: boolean;                      // "no such skill" said once
   MapGeoFar: boolean;                       // the loaded geo window says the zone is beyond its reach (K geo_far)
+  MapGeoOut: boolean;                       // ... the character is OUTSIDE the zone (K geo_out): travelling, no new targets
   GeoZAt: cardinal;                         // the z off the window's floor since (0 = not): a flicker is no re-ask
   GeoDPrev: integer;                        // look-ahead: the dist from the window's center a moment ago
   GeoLookAt: cardinal;                      // ... measured then (sustained outward run = ask early)
@@ -851,6 +852,7 @@ begin
   MapGeo := -1;
   MapGeoSlope := 0;
   MapGeoFar := false;
+  MapGeoOut := false;
   GeoZAt := 0;
   GeoDPrev := 0;
   GeoLookAt := 0;
@@ -2588,6 +2590,7 @@ begin
   HasSafe := false;
   MapTeleport := '';
   MapGeoFar := false;
+  MapGeoOut := false;
   RoamOn := false;
   RmN := 0;
   RmPtN := 0;
@@ -2658,7 +2661,8 @@ begin
         SafeZ := FInt(S, 3, ' ', 0);
         HasSafe := true;
       end else if Copy(S, 1, 11) = 'K teleport ' then MapTeleport := Trim(Copy(S, 12, Length(S)))
-      else if Copy(S, 1, 10) = 'K geo_far ' then MapGeoFar := true;
+      else if Copy(S, 1, 10) = 'K geo_far ' then MapGeoFar := true
+      else if Copy(S, 1, 10) = 'K geo_out ' then MapGeoOut := true;
     end;
   L.Free;
   // the anchor of a room: its bound farm spot (F ... ROOM), else the middle of its polygon
@@ -3065,6 +3069,12 @@ begin
   if EffGeo() and (BoundaryGrid() <> '') and MapOk then begin
     result := NavWalkCell(NX, NY);
     if not result then exit;
+    // travelling outside the zone (the window said so): the bubble / corridor cells are walkable
+    // for the RUN only - the mobs out here are no targets (fought only when they hit us)
+    if MapGeoOut then begin
+      result := false;
+      exit;
+    end;
   end;
   // rooms: only the current room's mobs are taken / pulled (a mob on us is fought anywhere - IsOnUs paths)
   if (EffFarm() = 'rooms') and (RmN > 0) then begin
@@ -4319,7 +4329,7 @@ begin
   if not MapOk then exit;
   // geo: the loaded window follows the character, so his cell is always walkable and says nothing;
   // the window itself says the zone is beyond its reach (K geo_far) - the spot (the zone) says how far
-  if EffGeo() and MapGeoFar then begin
+  if EffGeo() and (MapGeoFar or MapGeoOut) then begin
     if SpotPos(X, Y, Z) then result := Dist2D(X, Y) > TRAVEL_FAR;
     exit;
   end;
