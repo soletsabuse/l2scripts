@@ -88,6 +88,7 @@ const
   CD_GATH_YES       = 20;        // gath+  during the pull (gathering the pack)
   CD_GATH_NO        = 21;        // gath-  NOT during the pull
   CD_BTW_YES        = 22;        // btw+   between packs: the pack is dead, before the next pull
+  CD_ANYWHERE       = 23;        // anywhere: this self rule may fire OFF the farm area too (town, the road)
 
   // pull (gather a pack, then fight - as the old wl_farm scripts)
   PULL_MIN_HP       = 50;        // our HP % under this with mobs on us -> stop gathering, fight
@@ -1000,7 +1001,8 @@ begin
   else if K = 'cmb-' then result := CD_CMB_NO
   else if K = 'gath+' then result := CD_GATH_YES
   else if K = 'gath-' then result := CD_GATH_NO
-  else if K = 'btw+' then result := CD_BTW_YES;
+  else if K = 'btw+' then result := CD_BTW_YES
+  else if K = 'anywhere' then result := CD_ANYWHERE;
 end;
 
 // one condition "kind:value" (value "ID/s" for mbuf-) into slot k
@@ -3391,7 +3393,36 @@ begin
     CD_GATH_YES: result := PullGather;
     CD_GATH_NO: result := not PullGather;
     CD_BTW_YES: result := BetweenPacks;
+    CD_ANYWHERE: result := true;             // not a condition: a flag RuleOk reads (fire off the farm area too)
   end;
+end;
+
+// this rule carries the "anywhere" flag (may fire off the farm area)
+function RuleAnywhere(r: integer): boolean;
+var c: integer;
+begin
+  result := false;
+  for c := 0 to 3 do
+    if RcK[r * 4 + c] = CD_ANYWHERE then begin
+      result := true;
+      exit;
+    end;
+end;
+
+// standing on the farm area: on the map's cells, not in town, not on the road outside the zone.
+// No map at all = anywhere counts as the farm
+function OnFarm(): boolean;
+var UX, UY: integer;
+begin
+  result := false;
+  if MapGeoOut or MapGeoFar then exit;       // travelling outside the zone (the window said so)
+  if not MapOk then begin
+    result := true;
+    exit;
+  end;
+  UX := User.X;
+  UY := User.Y;
+  result := NavGridFree(UX, UY);
 end;
 
 // "use only for" / "for all except" (NPC IDs)
@@ -3426,6 +3457,9 @@ begin
   end else if RuTgt[r] = TG_PET then begin
     if not HaveSummon() then exit;
   end;
+  // a SELF rule (buffs, toggles, pots at me) fires only ON the farm area, unless its "anywhere"
+  // box is ticked: no burning the elixirs and toggles in town or on the road by default
+  if (RuTgt[r] = TG_SELF) and (not RuleAnywhere(r)) and (not OnFarm()) then exit;
   // its own reuse (Reuse, s): not again before it
   if (RuReuse[r] > 0) and (RuLast[r] <> 0) and (GetTickCount - RuLast[r] < cardinal(RuReuse[r])) then exit;
   // the same mob again only after this
@@ -5639,10 +5673,12 @@ procedure FlowEnter(k: integer);
 var i, n, Sp: integer;
   D, Verb, A: string;
 begin
+  // a self-loop (spot next and the like) must NOT swallow a waiting PM: the pm mark survives
+  // re-entering the SAME state and resets only on a real change
+  if k <> FlowCur then FlowPm0 := PmCount;
   FlowCur := k;
   FlowEnterAt := GetTickCount;
   FlowKills0 := Kills;
-  FlowPm0 := PmCount;
   FlowNoPlSince := GetTickCount;
   FlowClearSince := GetTickCount;
   FlowFreeSince := GetTickCount;
@@ -5810,7 +5846,11 @@ begin
     else result := GetTickCount - FlowFreeSince >= cardinal(B) * 1000;
   end
   else if W = 'cleared' then begin
-    if AnyTakeable() then FlowClearSince := GetTickCount
+    // not at the state's spot yet: the far mobs are not even in the client's lists - the timer
+    // holds until he ARRIVES (else "cleared" fired on the road and he hopped spots forever)
+    if ((FlowAncX <> 0) or (FlowAncY <> 0)) and (Dist2D(FlowAncX, FlowAncY) > FlowRadius + 400) then
+      FlowClearSince := GetTickCount
+    else if AnyTakeable() then FlowClearSince := GetTickCount
     else result := GetTickCount - FlowClearSince >= cardinal(A) * 1000;
   end
   else if W = 'kills' then result := Kills - FlowKills0 >= A
