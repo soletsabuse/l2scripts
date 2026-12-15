@@ -1148,7 +1148,8 @@ const COND = [['', '— no condition —', ''], ['mhp<', 'My HP % below', '%'], 
   ['mbuf-', 'I have no buff (or ends in s)', 'ID/s'], ['mbuf+', 'I have the buff', 'ID'], ['php<', 'Summon HP % below', '%'],
   ['pet-', 'No summon (no corpse)', ''], ['pet+', 'Summon is out', ''], ['ton+', 'Target hits me / summon', ''], ['ton-', 'Target does not hit me', ''],
   ['cmb+', 'I am in combat', ''], ['cmb-', 'I am out of combat', ''],
-  ['gath+', 'During the pull (gathering a pack)', ''], ['gath-', 'NOT during the pull', ''], ['btw+', 'Between packs (dead pack, before the next pull)', '']];
+  ['gath+', 'During the pull (gathering a pack)', ''], ['gath-', 'NOT during the pull', ''], ['btw+', 'Between packs (dead pack, before the next pull)', ''],
+  ['anywhere', 'ANYWHERE too (a self rule fires only on the farm area without this)', '']];
 const CONDN = Object.fromEntries(COND.map(c => [c[0], c[1]]));
 const ACTIONS = [[22, 'Summon: attack'], [21, 'Summon: follow / stop'], [23, 'Summon: stop'], [16, 'Pet: attack'], [15, 'Pet: follow / stop'], [17, 'Pet: stop']];
 const TGT = { mob: 'Mob', self: 'Me', pet: 'Summon', player: 'Player' };
