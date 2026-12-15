@@ -1987,7 +1987,7 @@ end;
 // (the bot's chat history; the lists change in the bot's thread - the count is checked before every item)
 
 // highest OID of the history messages of this kind we already know (new ones have a bigger OID)
-function LastHistOID(Kind: integer): cardinal;
+function LastHistOID(Kind: TMessageType): cardinal;
 var i, n: integer;
   M: TChatMessage;
 begin
