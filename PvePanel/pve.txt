@@ -1531,15 +1531,18 @@ end;
 function IgnoredNpc(i: integer): boolean;
 var OID: integer;
   N: string;
+  M: TL2Npc;
 begin
   result := true;
-  // the list shrinks in the bot's thread while we look: a stale / freed item is "ignored"
+  // the list shrinks in the bot's thread while we look: the item is fetched ONCE into a local
+  // (every NpcList(i) re-reads the list - the item died between two of them more than once)
   if (i < 0) or (i >= NpcList.Count) then exit;
-  if NpcList(i) = nil then exit;
-  OID := NpcList(i).OID;
+  M := NpcList(i);
+  if M = nil then exit;
+  OID := M.OID;
   if IsOurPet(OID) then exit;
-  if NpcList(i).IsPet then exit;
-  N := LowerCase(NpcList(i).Name);
+  if M.IsPet then exit;
+  N := LowerCase(Copy(M.Name, 1, 60));
   if Pos(',' + N + ',', IGNORE_NAMES) > 0 then exit;
   result := false;
 end;
@@ -3142,19 +3145,24 @@ end;
 // a new target: alive, not "never", no champion (skip), on the map / the circle, in range, on our floor, not given up
 function Takeable(i: integer): boolean;
 var NX, NY, NZ, OID, MaxHP: integer;
+  M: TL2Npc;
 begin
   result := false;
-  if NpcList(i).Dead then exit;
+  // one fetch into a local: the list shrinks in the bot's thread between two NpcList(i) reads
+  if (i < 0) or (i >= NpcList.Count) then exit;
+  M := NpcList(i);
+  if M = nil then exit;
+  if M.Dead then exit;
   if IgnoredNpc(i) then exit;
-  if MobPrio(NpcList(i).ID) >= 9 then exit;
-  MaxHP := NpcList(i).MaxHP;
+  if MobPrio(M.ID) >= 9 then exit;
+  MaxHP := M.MaxHP;
   if CfSkipChamp and (MaxHP > CfChampHP) then exit;
-  OID := NpcList(i).OID;
+  OID := M.OID;
   if IsUnreach(OID) then exit;
   if CfHuman and (CfHSpawnMax > 0) and IsFresh(OID) then exit;
-  NX := NpcList(i).X;
-  NY := NpcList(i).Y;
-  NZ := NpcList(i).Z;
+  NX := M.X;
+  NY := M.Y;
+  NZ := M.Z;
   if not HeightOk(NZ) then exit;
   // the whole map on (and a map loaded): any mob the game shows us on the map's cells; else only within the range
   if (not (CfMapHunt and MapOk)) and (Round(User.DistTo(NX, NY, NZ)) > CfTargetRange) then exit;
@@ -6023,6 +6031,12 @@ begin
       Phase := 'paused';
       continue;
     end;
-    FarmTick();
+    // the master belt: ANY race with the bot's thread anywhere in the farm costs one tick, never
+    // the script (the soft_err count in the state json says how often it fires)
+    try
+      FarmTick();
+    except
+      Inc(SoftErr);
+    end;
   end;
 end.
