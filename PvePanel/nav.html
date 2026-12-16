@@ -424,6 +424,7 @@ let bans = [];                                     // graph nodes removed ("X x 
 let rooms = [], spots = [], safe = null, roomDraw = null, roomDrag = null, selRoom = -1;   // map extras
 let fareas = [], fareaDraw = null, fareaDrag = null, selFarea = -1;   // farm areas (A lines): numbered polygons the flows farm by
 let areaDraw = null;                       // the farm-area polygon being clicked (tool Area)
+let zpolys = [], zDrag = null, zMove = null, selZpoly = -1;   // zone polygons (Z lines): the walk areas stay EDITABLE
 let zoneForTag = '';                       // one-click farm zone: the closed Area saves itself as zone_<tag> and binds
 const ROOM_COL = ['#ffd166', '#5ee6ff', '#ff9f1c', '#c792ea', '#3ddc84', '#ff5d6c', '#4fb3ff', '#f78fb3'];
 const tiles = {};
@@ -732,6 +733,7 @@ function clearAll() {
   rooms = []; spots = []; safe = null; unodes = []; bans = []; rails = [];
   railDraw = null; roomDraw = null; roomDrag = null; ptDrag = null; selRoom = -1; route = { a: null, b: null, path: null };
   fareas = []; fareaDraw = null; fareaDrag = null; selFarea = -1;
+  zpolys = []; zDrag = null; zMove = null; selZpoly = -1;
   roomsUi(); draw(); dirty();
   $('info').innerHTML = 'The map is cleared (the settings stay). Open / drop a new <b>.navtrace</b>, paint <b>Walkable</b> on it (<b>Fill</b> stops at its lines), <b>Rebuild</b> and <b>Save</b>.';
   if (cfgOpen()) cfgUi();
@@ -901,11 +903,15 @@ function parseFile(text, name) {
     if (g) { snapshot(); grid = g; gridImg = null; graph = null; $('cell').value = g.cell; fname = name.replace(/\.\w+$/, '');
       rooms = []; spots = []; safe = null; unodes = []; bans = []; rails = []; railDraw = null; cfg = {}; cfgExtra = []; setClean();
       fareas = []; fareaDraw = null; selFarea = -1;
+      zpolys = []; zDrag = null; zMove = null; selZpoly = -1;
       for (const line of text.split(/\r?\n/)) {
         if (line.startsWith('K ')) cfgParse(line);
         else if (line.startsWith('A ')) { const f = line.trim().split(/\s+/), pts = [];
           for (let i = 1; i + 1 < f.length; i += 2) pts.push([+f[i], +f[i + 1]]);
           if (pts.length >= 3) fareas.push({ pts }); }
+        else if (line.startsWith('Z ')) { const f = line.trim().split(/\s+/), pts = [];
+          for (let i = 1; i + 1 < f.length; i += 2) pts.push([+f[i], +f[i + 1]]);
+          if (pts.length >= 3) zpolys.push({ pts }); }
         else if (line.startsWith('Q ')) { const f = line.trim().split(/\s+/), pts = [];
           for (let i = 5; i + 1 < f.length; i += 2) pts.push([+f[i], +f[i + 1]]);
           rooms.push({ name: f[1], min: +f[2] || 4, mode: f[3] || 'PACK', prio: +f[4] || 1, pts }); }
@@ -952,6 +958,8 @@ function gridText() {
     L.push('Q ' + r.name.replace(/\s+/g, '_') + ' ' + r.min + ' ' + r.mode + ' ' + r.prio + ' ' + r.pts.map(p => Math.round(p[0]) + ' ' + Math.round(p[1])).join(' '));
   for (const a of fareas)
     L.push('A ' + a.pts.map(p => Math.round(p[0]) + ' ' + Math.round(p[1])).join(' '));
+  for (const z of zpolys)
+    L.push('Z ' + z.pts.map(p => Math.round(p[0]) + ' ' + Math.round(p[1])).join(' '));
   for (const p of spots) L.push('F ' + Math.round(p.x) + ' ' + Math.round(p.y) + ' ' + (p.z || 0) + (p.room ? ' ' + p.room : ''));
   if (safe) L.push('S ' + Math.round(safe.x) + ' ' + Math.round(safe.y) + ' ' + (safe.z || 0));
   for (const l of nl) L.push(l);
@@ -1070,19 +1078,12 @@ function closeRoom() {
   rooms.push({ name: nextRoomName(), min: 6, mode: 'PACK', prio: 1, pts: roomDraw.pts });
   selRoom = rooms.length - 1; roomDraw = null; roomsUi(); draw();
 }
-// the Area tool closed: the polygon's inside becomes Walkable cells (the geo-movement boundary)
-function closeArea() {
-  if (!areaDraw || areaDraw.pts.length < 3) { areaDraw = null; draw(); return; }
-  const pts = areaDraw.pts;
-  areaDraw = null;
-  if (!grid) {
-    const c = +prompt('Cell for the new map, game units (40 is right for a geo boundary — the geodata brings the precision)', 40);
-    if (!(c >= 2)) { draw(); return; }
-    $('cell').value = Math.round(c);
-  }
-  snapshot();
-  for (const q of pts) ensure(q[0], q[1]);
+// walk cells from / back out of a polygon (the Z zone machinery): paint fills the inside with
+// Walkable, unpaint turns the inside's Walkable back to unknown (walls / sight / outside stay)
+function paintPolyCells(pts, un) {
+  if (!un) for (const q of pts) ensure(q[0], q[1]);
   const g = grid;
+  if (!g) return 0;
   const ys = pts.map(q => q[1]);
   const cy0 = Math.max(0, Math.floor((Math.min(...ys) - g.y0) / g.cell));
   const cy1 = Math.min(g.h - 1, Math.floor((Math.max(...ys) - g.y0) / g.cell));
@@ -1095,10 +1096,40 @@ function closeArea() {
       if (a < 0) a = 0;
       if (b > g.w - 1) b = g.w - 1;
       for (let cx = a; cx <= b; cx++) {
-        if (g.f[cy * g.w + cx] !== 1) { g.f[cy * g.w + cx] = 1; n++; }
+        if (un) { if (g.f[cy * g.w + cx] === 1) { g.f[cy * g.w + cx] = 0; n++; } }
+        else if (g.f[cy * g.w + cx] !== 1) { g.f[cy * g.w + cx] = 1; n++; }
       }
     }
   }
+  return n;
+}
+// a zone polygon moved / reshaped / removed: its OLD footprint is unpainted (hand-painted cells
+// outside it stay), every polygon repaints, the graph rebuilds, the map autosaves
+function zoneRegen(oldPts) {
+  if (!grid) return;
+  snapshot();
+  if (oldPts) paintPolyCells(oldPts, true);
+  for (const z of zpolys) paintPolyCells(z.pts);
+  gridImg = null; graph = null;
+  regen(); dirty(); draw();
+  geoModeUi(); geoPreview();
+  fareaAutoSave();
+}
+// the Area tool closed: the polygon's inside becomes Walkable cells (the geo-movement boundary)
+// and the polygon itself STAYS on the map (a Z line) - corners drag, the whole thing moves
+function closeArea() {
+  if (!areaDraw || areaDraw.pts.length < 3) { areaDraw = null; draw(); return; }
+  const pts = areaDraw.pts;
+  areaDraw = null;
+  if (!grid) {
+    const c = +prompt('Cell for the new map, game units (40 is right for a geo boundary — the geodata brings the precision)', 40);
+    if (!(c >= 2)) { draw(); return; }
+    $('cell').value = Math.round(c);
+  }
+  snapshot();
+  const n = paintPolyCells(pts);
+  zpolys.push({ pts });
+  selZpoly = zpolys.length - 1;
   gridImg = null; graph = null;
   regen(); dirty(); draw();
   geoModeUi(); geoPreview();               // geo mode: the real passability lights up inside the area at once
@@ -1110,8 +1141,7 @@ function closeArea() {
     });
     return;
   }
-  toast('Area: ' + n + ' cells walkable — Save the map, pick it for the character, the geodata does the rest');
-  toast('Room ' + rooms[selRoom].name + ' — its settings are in the panel on the right');
+  toast('Area: ' + n + ' cells walkable — the outline stays editable (drag corners, Shift+click an edge adds one, Delete removes it)');
 }
 // the erase tool: the nearest thing under the click (in screen pixels): own node, farm spot, safe point,
 // room corner (a room keeps 3), a removed node (back again), a graph node (removed: an "X" line)
@@ -1136,6 +1166,17 @@ function eraseAt(px, py) {
 function roomVertexAt(p) { const R = 8 / scale;
   for (let i = rooms.length - 1; i >= 0; i--) for (let k = 0; k < rooms[i].pts.length; k++)
     if (dist(p, rooms[i].pts[k]) < R) return [i, k];
+  return null; }
+function zVertexAt(p) { const R = 8 / scale;
+  for (let i = zpolys.length - 1; i >= 0; i--) for (let j = 0; j < zpolys[i].pts.length; j++)
+    if (dist(p, zpolys[i].pts[j]) < R) return [i, j];
+  return null; }
+function zEdgeAt(p) { const R = 7 / scale;
+  for (let i = zpolys.length - 1; i >= 0; i--) { const pts = zpolys[i].pts;
+    for (let j = 0; j < pts.length; j++) { const a = pts[j], b = pts[(j + 1) % pts.length];
+      const L2 = (b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]); if (!L2) continue;
+      let t = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / L2; t = Math.max(0, Math.min(1, t));
+      if (Math.hypot(p[0] - (a[0] + t * (b[0] - a[0])), p[1] - (a[1] + t * (b[1] - a[1]))) < R) return [i, j]; } }
   return null; }
 function fareaVertexAt(p) { const R = 8 / scale;
   for (let i = fareas.length - 1; i >= 0; i--) for (let k = 0; k < fareas[i].pts.length; k++)
@@ -2071,6 +2112,14 @@ function drawNow() {
     path(roomDraw.cursor ? [...roomDraw.pts, roomDraw.cursor] : roomDraw.pts); ctx.stroke(); ctx.setLineDash([]); }
   if (areaDraw) { ctx.setLineDash([6, 4]); ctx.strokeStyle = '#41d6a5'; ctx.lineWidth = 2;
     path(areaDraw.cursor ? [...areaDraw.pts, areaDraw.cursor] : areaDraw.pts); ctx.stroke(); ctx.setLineDash([]); }
+  // the zone outlines stay editable: shown (with corner handles) in the Farm zone / Area tool
+  if (tool === 'area') for (let i = 0; i < zpolys.length; i++) {
+    const z = zpolys[i];
+    ctx.setLineDash([8, 5]); ctx.strokeStyle = i === selZpoly ? '#3ddc84' : '#2ea46b'; ctx.lineWidth = i === selZpoly ? 3 : 2;
+    path(z.pts); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#3ddc84';
+    for (const q of z.pts) ctx.fillRect(sx(q[0]) - 4, sy(q[1]) - 4, 8, 8);
+  }
   for (const p of spots) { const X = sx(p.x), Y = sy(p.y); ctx.fillStyle = '#c792ea'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
     ctx.beginPath(); for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5 - Math.PI / 2, rr = k % 2 ? 4 : 9;
       k ? ctx.lineTo(X + Math.cos(a) * rr, Y + Math.sin(a) * rr) : ctx.moveTo(X + Math.cos(a) * rr, Y + Math.sin(a) * rr); }
@@ -2110,7 +2159,7 @@ function finishRail() {
   } else if (d) toast('A rail needs at least 2 points');
   regen();
 }
-function setTool(t) { if (t !== 'room') roomDraw = null; if (t !== 'area') areaDraw = null; if (t !== 'farea') { fareaDraw = null; selFarea = -1; } if (t !== 'rail' && railDraw) finishRail();
+function setTool(t) { if (t !== 'room') roomDraw = null; if (t !== 'area') { areaDraw = null; selZpoly = -1; zDrag = null; zMove = null; } if (t !== 'farea') { fareaDraw = null; selFarea = -1; } if (t !== 'rail' && railDraw) finishRail();
   tool = t; document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   const m = TOOLS[t]; $('toolName').innerHTML = icon(m[0]) + m[1]; $('toolHint').textContent = m[2];
   $('optBrush').style.display = t === 'brush' ? '' : 'none'; $('optFill').style.display = t === 'fill' ? '' : 'none'; layoutTop();
@@ -2145,6 +2194,19 @@ cv.addEventListener('mousedown', e => {
   if (tool === 'area') {
     if (areaDraw) { if (areaDraw.pts.length >= 3 && dist(p, areaDraw.pts[0]) < 10 / scale) { closeArea(); return; }
       areaDraw.pts.push([Math.round(p[0]), Math.round(p[1])]); draw(); return; }
+    // an existing zone outline first: a corner drags, Shift+click on an edge adds a corner,
+    // a click inside picks the whole polygon up; empty ground starts a NEW one
+    const zv = zVertexAt(p);
+    if (zv) { selZpoly = zv[0]; zDrag = { zi: zv[0], vi: zv[1], orig: zpolys[zv[0]].pts.map(q => q.slice()) }; draw(); return; }
+    if (e.shiftKey) {
+      const ze = zEdgeAt(p);
+      if (ze) { const orig = zpolys[ze[0]].pts.map(q => q.slice());
+        zpolys[ze[0]].pts.splice(ze[1] + 1, 0, [Math.round(p[0]), Math.round(p[1])]);
+        selZpoly = ze[0]; zDrag = { zi: ze[0], vi: ze[1] + 1, orig }; draw(); return; }
+    }
+    const zin = zpolys.findIndex(z => ptInPoly(p, z.pts));
+    if (zin >= 0) { selZpoly = zin; zMove = { zi: zin, last: [p[0], p[1]], orig: zpolys[zin].pts.map(q => q.slice()) };
+      toast('Zone outline: drag moves it · corners drag · Shift+click an edge adds a corner · Delete removes it'); draw(); return; }
     // drawing over the bot's live geo view: that file is not to be edited - the click starts the
     // character's own farm zone right here instead
     if (/^geo_/i.test(fname)) {
@@ -2186,6 +2248,10 @@ window.addEventListener('mousemove', e => {
   if (painting) paint([wx(mouse[0]), wy(mouse[1])]);
   if (roomDrag) rooms[roomDrag[0]].pts[roomDrag[1]] = [Math.round(wx(mouse[0])), Math.round(wy(mouse[1]))];
   if (fareaDrag) fareas[fareaDrag[0]].pts[fareaDrag[1]] = [Math.round(wx(mouse[0])), Math.round(wy(mouse[1]))];
+  if (zDrag) zpolys[zDrag.zi].pts[zDrag.vi] = [Math.round(wx(mouse[0])), Math.round(wy(mouse[1]))];
+  if (zMove) { const nx = wx(mouse[0]), ny = wy(mouse[1]), mdx = nx - zMove.last[0], mdy = ny - zMove.last[1];
+    zMove.last = [nx, ny];
+    for (const q of zpolys[zMove.zi].pts) { q[0] = Math.round(q[0] + mdx); q[1] = Math.round(q[1] + mdy); } }
   if (ptDrag) { const X = Math.round(wx(mouse[0])), Y = Math.round(wy(mouse[1]));
     if (ptDrag.kind === 'spot') { spots[ptDrag.k].x = X; spots[ptDrag.k].y = Y; }
     else if (ptDrag.kind === 'safe') { safe.x = X; safe.y = Y; }
@@ -2198,6 +2264,8 @@ window.addEventListener('mousemove', e => {
   draw();
 });
 window.addEventListener('mouseup', () => { if (painting) { paintLast = null; infoLine(); dirty(); } pan = null; painting = false; roomDrag = null; if (fareaDrag) { fareaDrag = null; dirty(); fareaAutoSave(); }
+  if (zDrag) { const o = zDrag.orig; zDrag = null; zoneRegen(o); }
+  if (zMove) { const o = zMove.orig; zMove = null; zoneRegen(o); }
   if (ptDrag) { const d = ptDrag, k = d.kind; ptDrag = null;
     if (k === 'rail') { rails[d.i] = railSplit(rails[d.i]); regen(); }
     else if (k === 'node') regen(); else { roomsUi(); draw(); } } });
@@ -2230,6 +2298,13 @@ window.addEventListener('keydown', e => {
   }
   if (e.key === 'Enter' && areaDraw) closeArea();
   if (e.key === 'Escape' && areaDraw) { areaDraw = null; draw(); }
+  if ((e.key === 'Delete' || (e.key === 'Backspace' && !areaDraw)) && tool === 'area' && !areaDraw && selZpoly >= 0 && zpolys[selZpoly]) {
+    const o = zpolys[selZpoly].pts;
+    zpolys.splice(selZpoly, 1); selZpoly = -1;
+    zoneRegen(o);
+    toast('Zone outline removed — its cells unpainted (hand-painted ground outside it stays)');
+    e.preventDefault();
+  }
   if (e.key === 'Backspace' && areaDraw && areaDraw.pts.length > 1) { areaDraw.pts.pop(); draw(); e.preventDefault(); }
   if (e.key === 'Enter' && railDraw) finishRail();
   if (e.key === 'Escape' && railDraw) { railDraw = null; draw(); }
@@ -2313,6 +2388,7 @@ function newMapPanel() {
   snapshot();
   zone = null; strokes = []; seeds = []; grid = null; rooms = []; spots = []; safe = null; unodes = []; bans = []; rails = []; railDraw = null;
   fareas = []; fareaDraw = null; fareaDrag = null; selFarea = -1; areaDraw = null;
+  zpolys = []; zDrag = null; zMove = null; selZpoly = -1;
   cfg = {}; cfgExtra = []; graph = null; gridImg = null; route = { a: null, b: null, path: null }; fname = ''; curSrc = '';
   setClean(); $('fileName').textContent = 'new map'; roomsUi();
   $('info').innerHTML = 'A new map: paint <b>Walk</b> cells with the brush, or turn on <b>Paint my run</b> and run round the spot by hand. Then <b>Rebuild</b> and <b>Save</b>.';
