@@ -159,7 +159,8 @@ const
   HM_AGAIN_RANGE    = 1600;
   NAV_POINT_STUCK   = 3000;     // ... not moved this long = a wall -> give up
   NAV_NEAR_OK       = 60;       // ... stopped this close 3 times = as close as the server lets us
-  NAV_RUN_CLEAR     = 40;       // a run line keeps this far off the red cells (default, NavSetRunClear)
+  NAV_RUN_CLEAR     = 72;       // a run line keeps this far off the red cells (default, NavSetRunClear) -
+                                // 40 let a straight click shave corners the wide corridor went round
   NAV_WP_CACHE_MS   = 500;      // NavWaypoint: the same answer this long while target / we moved < 64       // "X x y" of the grid file: no corner node this close       // graph nodes closer than this to each other: one is enough
   NAV_LINK_MAX      = 2500;     // longest graph link
   NAV_SEE_MAX       = 3000;     // first / last graph node only this close to us / the target

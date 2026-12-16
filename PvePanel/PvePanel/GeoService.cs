@@ -425,24 +425,48 @@ namespace PvePanel
                         }
                     }
                     bool wide = dst2[target] != int.MaxValue;   // a thin-walled target falls back to the BFS path
-                    // stepping-stone nodes every ~1.4k along the corridor: its long straight runs have
-                    // no corners, so the nav graph had no nodes there and its links (max 2500) could
-                    // not bridge them - the route "failed" and the bot clicked straight into the red
-                    int since = 999;
-                    for (int c2 = target; c2 >= 0; c2 = wide ? par2[c2] : par[c2])
+                    var path = new List<int>();                 // start -> target order
+                    for (int c2 = target; c2 >= 0; c2 = wide ? par2[c2] : par[c2]) path.Add(c2);
+                    path.Reverse();
+                    foreach (int c2 in path)
                     {
                         int cy2 = c2 / w, cx2 = c2 - cy2 * w;
-                        if (++since >= 90)
-                        {
-                            since = 0;
-                            corridorNodes.Add("N " + (x0 + cx2 * Cell + Cell / 2) + " " + (y0 + cy2 * Cell + Cell / 2));
-                        }
                         for (int dy = -3; dy <= 3; dy++)
                             for (int dx = -3; dx <= 3; dx++)
                             {
                                 int nx2 = cx2 + dx, ny2 = cy2 + dy;
                                 if (nx2 >= 0 && ny2 >= 0 && nx2 < w && ny2 < h) corr[ny2 * w + nx2] = true;
                             }
+                    }
+                    // graph nodes by STRING-PULLING: the bot walks the corridor node to node with
+                    // straight clicks, and the SERVER paths each click by its own geodata - a long
+                    // leg lets it cut the corner however it likes. Greedy pulls give a node at every
+                    // real turn of the corridor (the wide-arc Dijkstra bends included) and legs are
+                    // capped at 45 cells (~720 u), so every click is short and hugs the drawn arc
+                    bool LegOk(int a, int b)
+                    {
+                        int ax = a % w, ay = a / w, bx2 = b % w, by2 = b / w;
+                        double dx3 = bx2 - ax, dy3 = by2 - ay;
+                        double len = Math.Sqrt(dx3 * dx3 + dy3 * dy3);
+                        if (len > 45) return false;
+                        int steps = (int)(len * 2) + 1;
+                        for (int s2 = 1; s2 < steps; s2++)
+                        {
+                            int px = (int)Math.Round(ax + dx3 * s2 / steps), py = (int)Math.Round(ay + dy3 * s2 / steps);
+                            int pi = py * w + px;
+                            if (!seen[pi] || thin[pi] || (clr[pi] != 0 && clr[pi] < 2)) return false;
+                        }
+                        return true;
+                    }
+                    int anchor = 0;
+                    while (anchor < path.Count - 1)
+                    {
+                        int reach = anchor + 1;
+                        for (int k2 = path.Count - 1; k2 > anchor; k2--)
+                            if (LegOk(path[anchor], path[k2])) { reach = k2; break; }
+                        int nc = path[reach];
+                        corridorNodes.Add("N " + (x0 + nc % w * Cell + Cell / 2) + " " + (y0 + nc / w * Cell + Cell / 2));
+                        anchor = reach;
                     }
                     // a free bubble round the character: the window lags behind him (re-anchors at 2600),
                     // and a fight / a knockback takes him off the thin corridor - wherever he actually
