@@ -366,11 +366,68 @@ namespace PvePanel
                 else
                 {
                     corr = new bool[w * h];
+                    // the plain BFS path scrapes every corner (the wave hugs the walls) and the
+                    // character snagged on them - half the Aden round trips came from that. A
+                    // clearance map (cells to the nearest wall, capped at 3) + a Dijkstra that pays
+                    // for wall-hugging makes the corridor round the corners WIDE where there is room
+                    var clr = new byte[w * h];          // 1 = at a wall, 2, 3; 0 = roomy (4+)
+                    var cq = new int[w * h];
+                    int cqt = 0;
+                    for (int k = 0; k < qt; k++)
+                    {
+                        int i = queue[k];
+                        int cy2 = i / w, cx2 = i - cy2 * w;
+                        bool wall = thin[i] || cx2 == 0 || cy2 == 0 || cx2 == w - 1 || cy2 == h - 1;
+                        for (int d = 0; d < 4 && !wall; d++)
+                        {
+                            int nx2 = cx2 + (d == 0 ? 1 : d == 1 ? -1 : 0), ny2 = cy2 + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                            if (!seen[ny2 * w + nx2]) wall = true;
+                        }
+                        if (wall) { clr[i] = 1; cq[cqt++] = i; }
+                    }
+                    for (int cqh2 = 0; cqh2 < cqt; cqh2++)
+                    {
+                        int i = cq[cqh2];
+                        if (clr[i] >= 3) continue;
+                        int cy2 = i / w, cx2 = i - cy2 * w;
+                        for (int d = 0; d < 4; d++)
+                        {
+                            int nx2 = cx2 + (d == 0 ? 1 : d == 1 ? -1 : 0), ny2 = cy2 + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                            if (nx2 < 0 || ny2 < 0 || nx2 >= w || ny2 >= h) continue;
+                            int j = ny2 * w + nx2;
+                            if (seen[j] && clr[j] == 0) { clr[j] = (byte)(clr[i] + 1); cq[cqt++] = j; }
+                        }
+                    }
+                    var par2 = new int[w * h];
+                    var dst2 = new int[w * h];
+                    for (int i0 = 0; i0 < par2.Length; i0++) { par2[i0] = -1; dst2[i0] = int.MaxValue; }
+                    var pq = new PriorityQueue<int, int>();
+                    int st2 = seen[ccy * w + ccx] ? ccy * w + ccx : queue[0];
+                    dst2[st2] = 0;
+                    pq.Enqueue(st2, 0);
+                    while (pq.TryDequeue(out int i, out int di))
+                    {
+                        if (di != dst2[i]) continue;
+                        if (i == target) break;
+                        int cy2 = i / w, cx2 = i - cy2 * w, cn2 = nsw[i], ch2 = hgt[i];
+                        for (int d = 0; d < 4; d++)
+                        {
+                            if ((cn2 & (d == 0 ? 1 : d == 1 ? 2 : d == 2 ? 4 : 8)) == 0) continue;
+                            int nx2 = cx2 + (d == 0 ? 1 : d == 1 ? -1 : 0), ny2 = cy2 + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                            if (nx2 < 0 || ny2 < 0 || nx2 >= w || ny2 >= h) continue;
+                            int j = ny2 * w + nx2;
+                            if (!seen[j] || thin[j]) continue;
+                            if (Math.Abs(hgt[j] - ch2) > StepUp) continue;
+                            int nd = di + 10 + (clr[j] == 1 ? 50 : clr[j] == 2 ? 20 : clr[j] == 3 ? 6 : 0);
+                            if (nd < dst2[j]) { dst2[j] = nd; par2[j] = i; pq.Enqueue(j, nd); }
+                        }
+                    }
+                    bool wide = dst2[target] != int.MaxValue;   // a thin-walled target falls back to the BFS path
                     // stepping-stone nodes every ~1.4k along the corridor: its long straight runs have
                     // no corners, so the nav graph had no nodes there and its links (max 2500) could
                     // not bridge them - the route "failed" and the bot clicked straight into the red
                     int since = 999;
-                    for (int c2 = target; c2 >= 0; c2 = par[c2])
+                    for (int c2 = target; c2 >= 0; c2 = wide ? par2[c2] : par[c2])
                     {
                         int cy2 = c2 / w, cx2 = c2 - cy2 * w;
                         if (++since >= 90)
@@ -378,8 +435,8 @@ namespace PvePanel
                             since = 0;
                             corridorNodes.Add("N " + (x0 + cx2 * Cell + Cell / 2) + " " + (y0 + cy2 * Cell + Cell / 2));
                         }
-                        for (int dy = -2; dy <= 2; dy++)
-                            for (int dx = -2; dx <= 2; dx++)
+                        for (int dy = -3; dy <= 3; dy++)
+                            for (int dx = -3; dx <= 3; dx++)
                             {
                                 int nx2 = cx2 + dx, ny2 = cy2 + dy;
                                 if (nx2 >= 0 && ny2 >= 0 && nx2 < w && ny2 < h) corr[ny2 * w + nx2] = true;

@@ -1150,6 +1150,12 @@ function closeFarea() {
   fareas.push({ pts: fareaDraw.pts });
   selFarea = fareas.length - 1; fareaDraw = null; dirty(); draw();
   toast('Farm area ' + selFarea + ' — the flows pick it as "area ' + selFarea + '" (or walk them all with "area next")');
+  fareaAutoSave();
+}
+// a drawn / moved / removed farm area saves itself into the map right away — "I drew areas and
+// the bot saw none" was a forgotten Save. Only a map already living in PvePanel\Nav saves silently
+function fareaAutoSave() {
+  if (curSrc === 'own' && fname && grid) savePanel();
 }
 
 // ===== settings of the farm script: "K key value" lines of the .navgrid (spot_farm_pack_nav.pas, PkSetting) =====
@@ -2191,7 +2197,7 @@ window.addEventListener('mousemove', e => {
   if (railDraw) railDraw.cursor = [wx(mouse[0]), wy(mouse[1])];
   draw();
 });
-window.addEventListener('mouseup', () => { if (painting) { paintLast = null; infoLine(); dirty(); } pan = null; painting = false; roomDrag = null; if (fareaDrag) { fareaDrag = null; dirty(); }
+window.addEventListener('mouseup', () => { if (painting) { paintLast = null; infoLine(); dirty(); } pan = null; painting = false; roomDrag = null; if (fareaDrag) { fareaDrag = null; dirty(); fareaAutoSave(); }
   if (ptDrag) { const d = ptDrag, k = d.kind; ptDrag = null;
     if (k === 'rail') { rails[d.i] = railSplit(rails[d.i]); regen(); }
     else if (k === 'node') regen(); else { roomsUi(); draw(); } } });
@@ -2220,7 +2226,7 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Escape' && fareaDraw) { fareaDraw = null; draw(); }
   if (e.key === 'Backspace' && fareaDraw && fareaDraw.pts.length > 1) { fareaDraw.pts.pop(); draw(); e.preventDefault(); }
   if ((e.key === 'Delete' || (e.key === 'Backspace' && !fareaDraw)) && tool === 'farea' && selFarea >= 0) {
-    fareas.splice(selFarea, 1); selFarea = -1; dirty(); draw(); toast('Farm area removed — the ones after it move up a number'); e.preventDefault();
+    fareas.splice(selFarea, 1); selFarea = -1; dirty(); draw(); toast('Farm area removed — the ones after it move up a number'); fareaAutoSave(); e.preventDefault();
   }
   if (e.key === 'Enter' && areaDraw) closeArea();
   if (e.key === 'Escape' && areaDraw) { areaDraw = null; draw(); }
