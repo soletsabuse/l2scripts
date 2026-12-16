@@ -435,6 +435,7 @@ var
   CfHOffSolo, CfHOffPack, CfHOffRooms: string;   // h_off_<mode>: human touches OFF in that farm mode (',after,spawn,' form)
   LastEncCheck: cardinal;                   // the encounter book timer
   AdenFailN: integer;                       // Aden teleports failed in a row (the skill reuse): pause only at 8
+  HopFailN: integer;                        // hop rounds failed in a row (a hung dialog, lag): pause only at 5
   GcLastTxt: string;                        // the party log: the same line twice in a row within 3 s stays quiet
   GcLastAt: cardinal;
   ChSeenTxt: array[0..11] of string;        // PM repeat ring: announces repeat on a timer, people do not
@@ -5057,14 +5058,17 @@ begin
       end;
       Engine.SetTarget(NpcOID);
       PDelay(RandIn(300, 600));
+      // DlgOpen waits for a FRESH page; a dialog already ON the screen (the last try opened it,
+      // a layer-switch window...) never comes again and DlgOpen says no while the window hangs
+      // right there. The bypass goes out regardless - the landing check below is the judge
       if not Engine.DlgOpen(Npc) then begin
-        Say('[Return]', Lb + ': could not open its dialog', 128);
-        PDelay(1500);
-        continue;
+        Say('[Return]', Lb + ': no fresh dialog page - its window may be open already, the bypass goes anyway', 128);
+        PDelay(RandIn(400, 800));
+      end else begin
+        PDelay(RandIn(500, 900));
+        Engine.DlgSel(0);              // as the old scripts: the dialog's first page
+        PDelay(RandIn(600, 1100));
       end;
-      PDelay(RandIn(500, 900));
-      Engine.DlgSel(0);                // as the old scripts: the dialog's first page
-      PDelay(RandIn(600, 1100));
     end;
     Engine.BypassToServer(Bp);
     PDelay(700);
@@ -5175,9 +5179,20 @@ begin
   if not WalkOnly then
     for k := StartK to HopCount() - 1 do begin
       if not DoHop(k) then begin
-        if KeepOn() then PauseRun('the way back: hop ' + IntToStr(k + 1) + ' of ' + IntToStr(HopCount()) + ' failed');
+        if not KeepOn() then exit;
+        // a hop stumbling (a hung dialog, lag) is no reason to stand down for the night:
+        // another full pass in 60 s - hop_resume starts it right from THIS hop's NPC
+        Inc(HopFailN);
+        if HopFailN >= 5 then begin
+          HopFailN := 0;
+          PauseRun('the way back: hop ' + IntToStr(k + 1) + ' of ' + IntToStr(HopCount()) + ' failed 5 rounds in a row');
+          exit;
+        end;
+        Say('[Return]', 'hop ' + IntToStr(k + 1) + ' of ' + IntToStr(HopCount()) + ' did not work - another go in 60 s', 128);
+        ReturnAfter := GetTickCount + 60000;
         exit;
       end;
+      HopFailN := 0;
       Delay(RandIn(700, 1500));
       if not KeepOn() then exit;
     end;
