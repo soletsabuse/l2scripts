@@ -501,6 +501,7 @@ var
   FightAt: cardinal;                        // the farm tick last saw mobs on us: the keyboard is busy
   SpotSeq, SpotArg, SpotGoal: string;       // the spot book (the panel): the question out, the spot we were sent to ("MAP/k")
   SpotPend: boolean;                        // ... an answer is awaited
+  BuffNow: boolean;                         // ctl buff: the main loop sends the buffer's bypasses
   SpotAvoid: string;
   SpotStuckUntil: cardinal;                 // nowhere else to go: 'taken' / 'players' keep quiet until then
   SpotAvoidAt: cardinal;
@@ -3452,6 +3453,12 @@ begin
     Inc(OutN);
     CtlOk := true;
     CtlMsg := 'a white-chat line: typed for ' + IntToStr(Ms) + ' ms once the hands are free';
+  end
+  // buff: the buffer's bypasses right now (the Buffs page profile) - works on a paused bot too
+  else if W = 'buff' then begin
+    BuffNow := true;
+    CtlOk := true;
+    CtlMsg := 'buffing';
   end
   // the brain read a chat line and says what it was: "event ask_time Vasya", "event accuse Petya"...
   // The flow reacts with on=event <name>; a check / an accusation also starts the watch on him
@@ -6916,14 +6923,21 @@ begin
       SpotAsk('pick', A);
     end
     // keep everybody away from the spot we stand in (were just sent to) for a while
+    // (not when the state is only RESUMED after a restart: the mark was made the first time)
     else if Verb = 'avoid' then begin
-      Sp := FlowNum(A, 1800) div 60;
-      if Sp < 1 then Sp := 1;
-      SpotAsk('avoid', IntToStr(Sp) + ' ' + FlowLastWhy);
+      if not FlowQuiet then begin
+        Sp := FlowNum(A, 1800) div 60;
+        if Sp < 1 then Sp := 1;
+        SpotAsk('avoid', IntToStr(Sp) + ' ' + FlowLastWhy);
+      end;
     end
     else if Verb = 'preset' then FlowApplyPreset(A)
-    else if Verb = 'say' then Say('[Flow]', A, 0)
-    else if Verb = 'alert' then Alert('[Flow]', A, 'msg.wav')
+    else if Verb = 'say' then begin
+      if not FlowQuiet then Say('[Flow]', A, 0);
+    end
+    else if Verb = 'alert' then begin
+      if not FlowQuiet then Alert('[Flow]', A, 'msg.wav');
+    end
     else Say('[Flow]', 'unknown do "' + D + '" in state ' + FlowStId[k], 128);
   end;
   CurTarget := 0;                              // the new state picks its targets afresh
@@ -7094,7 +7108,7 @@ begin
     if ((FlowAncX <> 0) or (FlowAncY <> 0)) and (Dist2D(FlowAncX, FlowAncY) > B + 400) then
       FlowClearSince := GetTickCount
     else if AnyTakeable() then FlowClearSince := GetTickCount
-    else result := GetTickCount - FlowClearSince >= cardinal(A) * 1000;
+    else result := (GetTickCount >= SpotStuckUntil) and (GetTickCount - FlowClearSince >= cardinal(A) * 1000);
   end
   else if W = 'kills' then result := Kills - FlowKills0 >= A
   else if W = 'pm' then result := PmCount > FlowPm0
@@ -7486,6 +7500,13 @@ begin
   DumpState();
   while Delay(LoopMs()) do begin
     Service();
+    if BuffNow then begin
+      BuffNow := false;
+      if not User.Dead then begin
+        Say('[Ctl]', 'outside: the buffer', 0);
+        SendBuffs();
+      end;
+    end;
     if MapWanted then LoadMap();
     if User.Dead then begin
       if not WasDead then begin

@@ -115,7 +115,7 @@ TOOLS = [
                         "'go <x> <y> [z]' (walk there), 'scout 1|0' (no farming, wait for go / farm again), "
                         "'tell <nick> <text>' (a REAL private message - answer a human), 'chat <text>' (a REAL "
                         "white-chat line), 'say <text>' (trace a line into its log), "
-                        "'run 1' / 'run 0' (start / pause the farm). Then poll pve_state until ctl.seq matches "
+                        "'buff' (the buffer's profile right now, works paused too), 'run 1' / 'run 0' (start / pause the farm). Then poll pve_state until ctl.seq matches "
                         "the returned seq - ctl.ok / ctl.msg say what happened."),
         "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}, "command": {"type": "string"}},
                         "required": ["char", "command"]},
