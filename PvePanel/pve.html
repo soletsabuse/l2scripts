@@ -294,11 +294,23 @@
   .log span { color: var(--dim); margin-right: 8px; }
 
   /* the way / friends editor windows */
-  #wayBox, #friendBox { position: fixed; inset: 0; background: rgba(4, 7, 11, .62); z-index: 55; display: none; place-items: center; }
-  #wayBox.show, #friendBox.show { display: grid; }
-  #wayBox .wcard, #friendBox .wcard { width: min(600px, 92vw); max-height: 82vh; overflow: auto; background: var(--panel); border: 1px solid var(--line2);
+  #wayBox, #friendBox, #flowHelp { position: fixed; inset: 0; background: rgba(4, 7, 11, .62); z-index: 55; display: none; place-items: center; }
+  #wayBox.show, #friendBox.show, #flowHelp.show { display: grid; }
+  #wayBox .wcard, #friendBox .wcard, #flowHelp .wcard { width: min(600px, 92vw); max-height: 82vh; overflow: auto; background: var(--panel); border: 1px solid var(--line2);
     border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); }
-  #wayBox h3, #friendBox h3 { margin: 0 0 10px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  #wayBox h3, #friendBox h3, #flowHelp h3 { margin: 0 0 10px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  #flowHelp .wcard { width: min(900px, 94vw); max-height: 88vh; }
+  #flowHelp h4 { margin: 16px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+  #flowHelp p, #flowHelp li { line-height: 1.65; margin: 0 0 4px; }
+  #flowHelp ol, #flowHelp ul { margin: 0; padding-left: 20px; }
+  #flowHelp table { width: 100%; border-collapse: collapse; }
+  #flowHelp td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; line-height: 1.5; }
+  #flowHelp td:first-child { white-space: nowrap; font-family: var(--mono, ui-monospace, Consolas, monospace); color: var(--ok); }
+  #flowHelp td:nth-child(2) { white-space: nowrap; color: var(--muted); font-family: var(--mono, ui-monospace, Consolas, monospace); }
+  #flowHelp .rcp { display: flex; gap: 12px; align-items: flex-start; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); margin-bottom: 6px; }
+  #flowHelp .rcp > div { flex: 1; min-width: 0; }
+  #flowHelp .rcp code { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; white-space: pre-wrap; }
+  #flowHelp kbd { border: 1px solid var(--line2); border-radius: 5px; padding: 0 5px; background: var(--panel2); font-size: 12px; }
   .fchip { display: inline-flex; align-items: center; gap: 6px; background: var(--panel2); border: 1px solid var(--line2); border-radius: 999px;
     padding: 3px 6px 3px 10px; margin: 2px 4px 2px 0; font-size: 12px; }
   .fchip button { border: 0; background: none; color: var(--dim); cursor: pointer; padding: 0 2px; font-size: 12px; }
@@ -444,7 +456,7 @@
 
     <!-- ===== flows: the state machine over the farm, drawn as a schema ===== -->
     <section class="page" id="pgFlows" data-page="flows" hidden>
-      <div class="ph"><h2>Flows</h2><span class="sub">custom modes with NO code: states made of ready primitives + transitions ("a stranger near → hide at spot 1"); the running state glows on the schema</span></div>
+      <div class="ph"><h2>Flows</h2><span class="sub">custom modes with NO code: states made of ready primitives + transitions ("a stranger near → hide at spot 1"); the running state glows on the schema</span><span class="sp"></span><button id="flowHelpBtn" title="How flows work, every action and condition, ready recipes">? Guide</button></div>
       <div style="display:grid; grid-template-columns: 300px 1fr 330px; gap: 12px; min-height: 0; flex: 1">
         <div class="card scroll">
           <h3>Flow of this character</h3>
@@ -462,7 +474,7 @@
         </div>
         <div class="card" style="display:flex; flex-direction:column; min-height:0; padding:8px">
           <svg id="flowSvg" style="flex:1; min-height:0; width:100%; cursor:default"></svg>
-          <div class="empty" id="flowEmpty" hidden>No flow picked — choose or create one on the left; «— no flow —» keeps the plain farm</div>
+          <div class="empty" id="flowEmpty" hidden>No flow picked — choose or create one on the left; «— no flow —» keeps the plain farm<div style="margin-top:12px"><button id="flowHelpBtn2" class="primary">New to flows? Open the guide</button></div></div>
         </div>
         <div class="card scroll" id="flowEd"><div class="dim">Click a state on the schema to edit it</div></div>
       </div>
@@ -695,6 +707,12 @@
   </div>
 </div>
 
+<div id="flowHelp">
+  <div class="wcard">
+    <h3>Flows — the guide <span class="sub">what they are, how to build one, every action and condition, ready recipes</span><span class="sp"></span><button id="flowHelpClose" class="icon ghost" title="Close (Esc)">✕</button></h3>
+    <div id="flowHelpBody"></div>
+  </div>
+</div>
 <div id="friendBox">
   <div class="wcard">
     <h3>Never alert / answer <span class="sub">global - friends.pve, every character reads it</span><span class="sp"></span><button id="friendClose" class="icon ghost" title="Close">✕</button></h3>
@@ -2351,6 +2369,75 @@ function flowEdRender() {
   ed.append(el('div', { class: 'row' }, el('button', { class: 'ghost', text: '+ transition', onclick: () => {
     curFlow.trans.push({ from: i, cond: 'time 60', to: i }); ch(); flowEdRender(); } })));
 }
+// ===== the Flows guide: a tutorial inside the page. The action / condition tables are built from
+// the very catalogs the editor uses, the recipes create a real, bound flow in one click =====
+const FLOW_RECIPES = [
+  { id: 'WALK_AREAS', t: 'Walk the farm areas', d: 'Farms the numbered F-areas of the map one after another: the next one when this is empty, taken by a stranger, or after a while. Needs F-areas drawn on the map (editor, tool F-area).',
+    states: [{ id: 'hunt', do: ['area next'], on: [['taken 1300', 'hunt'], ['cleared 15', 'hunt'], ['time 5m-8m', 'hunt']] }] },
+  { id: 'PM_REST', t: 'Someone writes to me → rest in town', d: 'A private message sends him to town (after the pack on him is dead), he stands there a few minutes and comes back by the map\'s way.',
+    states: [{ id: 'hunt', do: [], on: [['pm', 'rest']] }, { id: 'rest', do: ['town', 'pause'], on: [['time 2m-4m', 'hunt']] }] },
+  { id: 'HIDE_FROM_PLAYERS', t: 'A stranger near → stand by, back when alone', d: 'A player within 1500 stops the farm (mobs already hitting him are still fought); 90 quiet seconds bring it back.',
+    states: [{ id: 'farm', do: [], on: [['players 1500', 'wait']] }, { id: 'wait', do: ['pause'], on: [['noplayers 1500 90', 'farm']] }] },
+  { id: 'TWO_LOCATIONS', t: 'The spot is taken → fly to another location', d: 'Farms location A; a stranger at the spot sends him through town to location B, and back the same way. Put your own two locations into the «loc» actions (the Presets page saves locations).',
+    states: [{ id: 'at_A', do: ['loc A'], on: [['taken 1300', 'go_B']] }, { id: 'go_B', do: ['town', 'loc B'], on: [['back', 'at_B']] },
+      { id: 'at_B', do: [], on: [['taken 1300', 'go_A']] }, { id: 'go_A', do: ['town', 'loc A'], on: [['back', 'at_A']] }] },
+  { id: 'PACK_THEN_SOLO', t: 'Packs while healthy, one by one when hurt', d: 'AoE packs by default; under 40 % HP he drops to single targets and returns to packs a minute or two later.',
+    states: [{ id: 'packs', do: ['farm pack'], on: [['hp_below 40', 'careful']] }, { id: 'careful', do: ['farm solo'], on: [['time 60-120', 'packs']] }] },
+];
+async function flowFromRecipe(rc) {
+  if (!cur) { toast('Pick a character first'); return; }
+  const n = slug(prompt('Name for the new flow:', rc.id) || ''); if (!n) return;
+  if (flowFiles.includes(n) && !confirm('Flow ' + n + ' is there already. Replace it?')) return;
+  const states = rc.states.map((s, i) => ({ id: s.id, do: s.do.slice(), x: 90 + (i % 3) * 270, y: 90 + Math.floor(i / 3) * 170 + (i % 2) * 40 }));
+  const trans = [];
+  rc.states.forEach((s, i) => (s.on || []).forEach(([cond, to]) => { const k = rc.states.findIndex(x => x.id === to); if (k >= 0) trans.push({ from: i, cond, to: k }); }));
+  curFlowName = n;
+  curFlow = { name: n, start: rc.states[0].id, states, trans };
+  try { await fetch('/api/file?name=' + encodeURIComponent('flow-' + n + '.pve'), { method: 'PUT', headers: HDR, body: flowText(curFlow) }); }
+  catch (e) { toast('Flow not saved: ' + e.message); return; }
+  if (!flowFiles.includes(n)) flowFiles.push(n);
+  cfg.flow = n; scheduleSave(); flowSelSig = ''; flowSelSt = 0;
+  $('flowHelp').classList.remove('show');
+  renderFlows(); flowEdRender();
+  toast('Flow ' + n + ' created from the recipe and bound to ' + charLabel(cur) + ' — click its boxes to tune it');
+}
+function renderFlowHelp() {
+  const b = $('flowHelpBody'); b.textContent = '';
+  const h4 = t => el('h4', { text: t }), p = html => el('p', { html });
+  const list = (tag, items) => el(tag, null, ...items.map(x => el('li', { html: x })));
+  b.append(h4('The idea in 20 seconds'),
+    p('A flow is a small scheme laid over the normal farm. A <b>state</b> (a box) says what the bot does differently while it sits there. A <b>transition</b> (an arrow) says when it moves to another box. Everything a state does not mention works as usual — your fight rules, targets, buffs. No flow = the plain farm.'),
+    h4('Build one'),
+    list('ol', ['<b>+ New flow</b> on the left: a first box appears and the flow is bound to this character.',
+      'Click a box. Under <b>Does</b> add actions — what holds while the bot is in this state (farm mode, which area, pause, a town trip…).',
+      'Under <b>Goes to</b> add a transition: the condition, its numbers, and the box it leads to. <b>+ State</b> adds more boxes; drag them around.',
+      'The arrows of the current box are checked twice a second, top to bottom — the first one whose condition holds fires.',
+      'Every change saves itself; a running bot picks it up within 3 seconds. The box he is in glows, and with «log into the game\'s party chat» on he tells every move in the game.']),
+    h4('Numbers'),
+    p('Every number field has two boxes: the left one is the exact value, the right one (±) makes it a <b>random range</b> drawn fresh each time the state is entered. Times have a unit: <kbd>s</kbd> or <kbd>min</kbd>. In the file they look like <kbd>60</kbd>, <kbd>90s</kbd>, <kbd>5m</kbd>, <kbd>60-120</kbd>, <kbd>2m-4m</kbd>; distances are game units.'),
+    h4('Actions — what a state does'));
+  const tab = cat => el('table', null, ...Object.entries(cat).map(([k, m]) => el('tr', null, el('td', { text: k }), el('td', { text: m.a || '—' }), el('td', { text: m.d }))));
+  b.append(tab(FLOW_DO), h4('Conditions — when a transition fires'), tab(FLOW_ON),
+    h4('Good to know'),
+    list('ul', ['An arrow from a box <b>back into itself</b> runs its actions again. That is how <kbd>area next</kbd> / <kbd>spot next</kbd> walk through all of them. Such a loop waits at least 8 seconds, so a condition that stays true does not spin it.',
+      '<kbd>town</kbd> never drags him out of a fight: the trip starts when nothing is hitting him.',
+      '<kbd>cleared</kbd> starts counting only after he has arrived at the spot or area — an empty road does not count.',
+      '<kbd>pm</kbd> ignores friends and server announces dressed as private messages.',
+      'What a state sets (farm mode, pause, radius…) lasts only while he is in it. <kbd>loc</kbd> and <kbd>preset</kbd> are the exception: they stay until another one replaces them.',
+      'Farm <b>areas</b> are numbered on the map from 0; the «area» field offers the ones the loaded map really has.']),
+    h4('Recipes — a working flow in one click'));
+  for (const rc of FLOW_RECIPES) {
+    const scheme = rc.states.map(s => s.id + (s.do.length ? '  [' + s.do.join(', ') + ']' : '') + (s.on || []).map(([c, to]) => '\n    ' + c + '  →  ' + to).join('')).join('\n');
+    b.append(el('div', { class: 'rcp' }, el('div', null, el('b', { text: rc.t }), el('div', { class: 'hint', text: rc.d }), el('code', { text: scheme })),
+      el('button', { class: 'primary', text: 'Create', title: 'Makes this flow, binds it to ' + (cur ? charLabel(cur) : 'the character') + ' and opens it in the editor', onclick: () => flowFromRecipe(rc) })));
+  }
+}
+function openFlowHelp() { renderFlowHelp(); $('flowHelp').classList.add('show'); }
+$('flowHelpBtn').onclick = openFlowHelp;
+$('flowHelpBtn2').onclick = openFlowHelp;
+$('flowHelpClose').onclick = () => $('flowHelp').classList.remove('show');
+$('flowHelp').addEventListener('mousedown', e => { if (e.target.id === 'flowHelp') $('flowHelp').classList.remove('show'); });
+window.addEventListener('keydown', e => { if (e.key === 'Escape') $('flowHelp').classList.remove('show'); });
 let flowSelSig = '';
 function renderFlows() {
   const sel = $('flowSel'); if (!sel) return;
