@@ -497,7 +497,8 @@ namespace PvePanel
                 {
                     // the farm zones the bots' mob sightings add up to (within r of x y; no x y = all)
                     int P(string k, int d) { return q.TryGetValue(k, out var v) && int.TryParse(v, out var n) ? n : d; }
-                    await Reply(s, 200, ScoutService.ZonesJson(P("x", 0), P("y", 0), P("r", 0)), "application/json; charset=utf-8");
+                    var zm = q.TryGetValue("map", out var zmv) && OwnMapRe.IsMatch(zmv) ? Path.Combine(Paths.NavDir, zmv) : "";
+                    await Reply(s, 200, ScoutService.ZonesJson(P("x", 0), P("y", 0), P("r", 0), zm), "application/json; charset=utf-8");
                     return;
                 }
                 case "/api/areas":
@@ -568,7 +569,12 @@ namespace PvePanel
                     // a farm area into a map (made when missing): ?map=NAME.navgrid[&char=tag], body "z x y x y ..."
                     var mn = q.TryGetValue("map", out var mv) ? mv : "";
                     if (!OwnMapRe.IsMatch(mn) || mn.StartsWith("geo_", StringComparison.OrdinalIgnoreCase)) { await Reply(s, 400, "bad map"); return; }
-                    int ak = ScoutService.AddArea(Path.Combine(Paths.NavDir, mn), Encoding.UTF8.GetString(body), out var aerr);
+                    int ak;
+                    string aerr;
+                    if (q.TryGetValue("del", out var dv) && int.TryParse(dv, out var dk))
+                        ak = ScoutService.DelArea(Path.Combine(Paths.NavDir, mn), dk, out aerr);      // ?del=k: that area out
+                    else ak = ScoutService.AddArea(Path.Combine(Paths.NavDir, mn), Encoding.UTF8.GetString(body), out aerr,
+                        q.TryGetValue("force", out var fv) && fv == "1");
                     if (ak < 0) { await Reply(s, 400, aerr); return; }
                     // the character farming this map takes the new area with its next window
                     var ctag = q.TryGetValue("char", out var cv) ? cv : "";

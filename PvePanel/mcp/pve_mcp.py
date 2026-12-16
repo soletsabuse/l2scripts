@@ -7,6 +7,7 @@ Register in Claude Code:  claude mcp add pve -- python C:/games/andruxa/Library/
 """
 import json
 import sys
+import urllib.error
 import urllib.request
 import urllib.parse
 
@@ -115,9 +116,11 @@ TOOLS = [
         "description": ("The farm zones the bots' mob sightings add up to: clusters of mob spots on one level, "
                         "each with its middle, level z, mob kinds, how many spots and how long ago it was seen, "
                         "and a ready polygon. The panel remembers every mob every bot has seen, across restarts. "
-                        "Give x y r to look only round a point; nothing = everything known."),
+                        "Give x y r to look only round a point; nothing = everything known. Give map = 'NAME.navgrid' "
+                        "and every zone also says 'covered' (per cent of it already inside an area of that map on "
+                        "its level) and 'by_area': a zone covered 30% or more is NOT new ground - skip it."),
         "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"},
-                                                           "r": {"type": "integer"}}, "required": []},
+                                                           "r": {"type": "integer"}, "map": {"type": "string"}}, "required": []},
     },
     {
         "name": "pve_areas",
@@ -130,11 +133,20 @@ TOOLS = [
                         "the boundary of the geodata movement). poly = the corners x,y,x,y,... (take it from "
                         "pve_zones), z = its level (0 = any). Returns the area's number k. Give char to make "
                         "that character reload the map at once. Then 'area k' via pve_ctl farms it, or a flow "
-                        "with 'area next' walks them all and leaves a taken one."),
+                        "with 'area next' walks them all and leaves a taken one. An area that overlaps another of "
+                        "its level by more than 30% is REFUSED (the same ground twice) - pick another zone; "
+                        "force = true only when you mean it."),
         "inputSchema": {"type": "object", "properties": {"map": {"type": "string"}, "z": {"type": "integer"},
                                                            "poly": {"type": "array", "items": {"type": "integer"}},
-                                                           "char": {"type": "string"}},
+                                                           "char": {"type": "string"}, "force": {"type": "boolean"}},
                         "required": ["map", "poly"]},
+    },
+    {
+        "name": "pve_area_del",
+        "description": ("Remove farm area k from a map. The areas after it move up a number (their levels follow). "
+                        "Give char to make that character reload the map."),
+        "inputSchema": {"type": "object", "properties": {"map": {"type": "string"}, "k": {"type": "integer"},
+                                                           "char": {"type": "string"}}, "required": ["map", "k"]},
     },
     {
         "name": "pve_geo_window",
@@ -234,7 +246,10 @@ def call(name, a):
         return http("PUT", "/api/ctl?char=" + urllib.parse.quote(a["char"]),
                     "go %d %d %d" % (int(a["x"]), int(a["y"]), int(a.get("z", 0))))
     if name == "pve_zones":
-        return http("GET", "/api/zones?x=%d&y=%d&r=%d" % (int(a.get("x", 0)), int(a.get("y", 0)), int(a.get("r", 0))))
+        q = "/api/zones?x=%d&y=%d&r=%d" % (int(a.get("x", 0)), int(a.get("y", 0)), int(a.get("r", 0)))
+        if a.get("map"):
+            q += "&map=" + urllib.parse.quote(a["map"])
+        return http("GET", q)
     if name == "pve_areas":
         return http("GET", "/api/areas?map=" + urllib.parse.quote(a["map"]))
     if name == "pve_area_add":
@@ -244,7 +259,20 @@ def call(name, a):
         q = "/api/area?map=" + urllib.parse.quote(a["map"])
         if a.get("char"):
             q += "&char=" + urllib.parse.quote(a["char"])
-        return http("PUT", q, " ".join(str(v) for v in [int(a.get("z", 0))] + poly))
+        if a.get("force"):
+            q += "&force=1"
+        try:
+            return http("PUT", q, " ".join(str(v) for v in [int(a.get("z", 0))] + poly))
+        except urllib.error.HTTPError as e:            # a refusal carries its reason in the body
+            return "NOT ADDED: " + e.read().decode("utf-8", "replace")
+    if name == "pve_area_del":
+        q = "/api/area?map=" + urllib.parse.quote(a["map"]) + "&del=%d" % int(a["k"])
+        if a.get("char"):
+            q += "&char=" + urllib.parse.quote(a["char"])
+        try:
+            return http("PUT", q, "")
+        except urllib.error.HTTPError as e:
+            return "NOT REMOVED: " + e.read().decode("utf-8", "replace")
     if name == "pve_geo_window":
         q = "x=%d&y=%d&z=%s&half=%d&slope=40" % (a["x"], a["y"], str(a.get("z", "auto")), a.get("half", 2000))
         return http("GET", "/api/geowin?" + q)

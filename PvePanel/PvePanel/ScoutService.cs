@@ -132,11 +132,12 @@ namespace PvePanel
         /// <summary>The farm zones the sightings add up to, within r of x y (r = 0: everywhere): mob
         /// spots closer than 700 on one level (250) hang together; a heap of 4+ spots is a zone, a
         /// heap wider than 4500 is cut into tiles. Each: the middle, the level, the polygon, its mobs.</summary>
-        public static string ZonesJson(int x, int y, int r)
+        public static string ZonesJson(int x, int y, int r, string mapPath = "")
         {
             lock (Gate)
             {
                 if (!_loaded) Load();
+                var have = mapPath != "" ? ReadAreas(mapPath) : new List<(int[] Poly, int Z)>();
                 var sp = new List<Spot>();
                 foreach (var s in Spots.Values)
                 {
@@ -205,18 +206,32 @@ namespace PvePanel
                     }
                     sb.Append("],\"poly\":[");
                     for (int i = 0; i < hull.Count; i++) { if (i > 0) sb.Append(','); sb.Append(hull[i][0]).Append(',').Append(hull[i][1]); }
-                    sb.Append("]}");
+                    sb.Append(']');
+                    if (have.Count > 0)
+                    {
+                        // the zone against the areas the map has on this level: mostly covered = nothing new
+                        var hp = new int[hull.Count * 2];
+                        for (int i = 0; i < hull.Count; i++) { hp[2 * i] = hull[i][0]; hp[2 * i + 1] = hull[i][1]; }
+                        int bestK = -1, bestPct = 0, zz = zs[zs.Count / 2];
+                        for (int k = 0; k < have.Count; k++)
+                        {
+                            if (!SameLevel(zz, have[k].Z)) continue;
+                            int pc = CoverPct(hp, have[k].Poly);
+                            if (pc > bestPct) { bestPct = pc; bestK = k; }
+                        }
+                        sb.Append(",\"covered\":").Append(bestPct).Append(",\"by_area\":").Append(bestK);
+                    }
+                    sb.Append('}');
                     if (zi >= 40) break;
                 }
                 return sb.Append(']').ToString();
             }
         }
 
-        /// <summary>The farm areas a map already has: [{k, z, cx, cy, poly}].</summary>
-        public static string AreasJson(string mapPath)
+        static List<(int[] Poly, int Z)> ReadAreas(string mapPath)
         {
-            var sb = new StringBuilder("[");
-            if (!File.Exists(mapPath)) return "[]";
+            var res = new List<(int[] Poly, int Z)>();
+            if (!File.Exists(mapPath)) return res;
             var az = new Dictionary<int, int>();
             var polys = new List<int[]>();
             foreach (var raw in File.ReadAllLines(mapPath))
@@ -235,23 +250,95 @@ namespace PvePanel
                     if (p.Count >= 6) polys.Add(p.ToArray());
                 }
             }
-            for (int k = 0; k < polys.Count; k++)
+            for (int k = 0; k < polys.Count; k++) res.Add((polys[k], az.TryGetValue(k, out var z) ? z : 0));
+            return res;
+        }
+
+        static bool PointIn(double x, double y, int[] p)
+        {
+            bool r = false;
+            int n = p.Length / 2;
+            for (int i = 0, j = n - 1; i < n; j = i++)
             {
-                var p = polys[k];
+                double xi = p[2 * i], yi = p[2 * i + 1], xj = p[2 * j], yj = p[2 * j + 1];
+                if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) r = !r;
+            }
+            return r;
+        }
+
+        /// <summary>How much of polygon a (per cent of its own surface) lies inside polygon b.</summary>
+        static int CoverPct(int[] a, int[] b)
+        {
+            int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
+            for (int i = 0; i < a.Length; i += 2) { minX = Math.Min(minX, a[i]); maxX = Math.Max(maxX, a[i]); minY = Math.Min(minY, a[i + 1]); maxY = Math.Max(maxY, a[i + 1]); }
+            int n = 0, hit = 0;
+            for (int i = 0; i < 48; i++)
+                for (int j = 0; j < 48; j++)
+                {
+                    double x = minX + (maxX - minX) * (i + 0.5) / 48, y = minY + (maxY - minY) * (j + 0.5) / 48;
+                    if (!PointIn(x, y, a)) continue;
+                    n++;
+                    if (PointIn(x, y, b)) hit++;
+                }
+            return n == 0 ? 0 : 100 * hit / n;
+        }
+
+        static bool SameLevel(int z1, int z2) => z1 == 0 || z2 == 0 || Math.Abs(z1 - z2) <= 250;
+
+        /// <summary>The farm areas a map already has: [{k, z, cx, cy, poly}].</summary>
+        public static string AreasJson(string mapPath)
+        {
+            var sb = new StringBuilder("[");
+            var ar = ReadAreas(mapPath);
+            for (int k = 0; k < ar.Count; k++)
+            {
+                var p = ar[k].Poly;
                 long sx = 0, sy = 0;
                 for (int i = 0; i < p.Length; i += 2) { sx += p[i]; sy += p[i + 1]; }
                 if (k > 0) sb.Append(',');
-                sb.Append("{\"k\":").Append(k).Append(",\"z\":").Append(az.TryGetValue(k, out var z) ? z : 0)
+                sb.Append("{\"k\":").Append(k).Append(",\"z\":").Append(ar[k].Z)
                   .Append(",\"cx\":").Append(sx / (p.Length / 2)).Append(",\"cy\":").Append(sy / (p.Length / 2))
                   .Append(",\"poly\":[").Append(string.Join(",", p)).Append("]}");
             }
             return sb.Append(']').ToString();
         }
 
+        /// <summary>Area k out of a map; the ones after it move up a number (their floors follow).
+        /// Returns how many areas are left, or -1 and why.</summary>
+        public static int DelArea(string mapPath, int k, out string err)
+        {
+            err = "";
+            lock (Gate)
+            {
+                if (!File.Exists(mapPath)) { err = "no such map"; return -1; }
+                var lines = File.ReadAllLines(mapPath).ToList();
+                var ar = ReadAreas(mapPath);
+                if (k < 0 || k >= ar.Count) { err = "no area " + k + " (the map has " + ar.Count + ")"; return -1; }
+                int seen = -1;
+                var outL = new List<string>();
+                foreach (var l in lines)
+                {
+                    if (l.StartsWith("K area_z ")) continue;                 // written again below, renumbered
+                    if (l.StartsWith("A ")) { seen++; if (seen == k) continue; }
+                    outL.Add(l);
+                }
+                int nk = 0;
+                for (int i = 0; i < ar.Count; i++)
+                {
+                    if (i == k) continue;
+                    if (ar[i].Z != 0) outL.Add("K area_z " + nk + " " + ar[i].Z);
+                    nk++;
+                }
+                try { PveServer.WriteSwap(mapPath, Encoding.ASCII.GetBytes(string.Join("\r\n", outL) + "\r\n")); }
+                catch (Exception e) { err = e.Message; return -1; }
+                return nk;
+            }
+        }
+
         /// <summary>A farm area into a map: body = "z x y x y ..." (z = 0: any level). The map is made
         /// when it is not there (an empty grid, the geodata movement on - the areas are the boundary).
         /// Returns the area's number, or -1 and why.</summary>
-        public static int AddArea(string mapPath, string body, out string err)
+        public static int AddArea(string mapPath, string body, out string err, bool force = false)
         {
             err = "";
             var f = body.Split(new[] { ' ', ',', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries);
@@ -281,6 +368,23 @@ namespace PvePanel
                 }
                 int k = lines.Count(l => l.StartsWith("A "));
                 if (k >= 24) { err = "the map has 24 areas already"; return -1; }
+                // an area laid over another of its level is the same ground twice ("area next" would
+                // walk in a circle on one spot): refused unless forced
+                if (!force)
+                {
+                    var np = pts.ToArray();
+                    var have = ReadAreas(mapPath);
+                    for (int i = 0; i < have.Count; i++)
+                    {
+                        if (!SameLevel(z, have[i].Z)) continue;
+                        int a1 = CoverPct(np, have[i].Poly), a2 = CoverPct(have[i].Poly, np);
+                        if (a1 > 30 || a2 > 30)
+                        {
+                            err = "overlaps area " + i + " of this level (" + a1 + "% of the new one inside it, " + a2 + "% of it inside the new one) - not added; pick another zone or pass force=1";
+                            return -1;
+                        }
+                    }
+                }
                 lines.Add("A " + string.Join(" ", pts));
                 if (z != 0) lines.Add("K area_z " + k + " " + z);
                 try { PveServer.WriteSwap(mapPath, Encoding.ASCII.GetBytes(string.Join("\r\n", lines) + "\r\n")); }

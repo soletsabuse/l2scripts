@@ -73,9 +73,12 @@ The loop a controller runs (through the MCP tools; every step is one cheap call)
 3. While it walks, the panel remembers every mob every bot sees. `pve_zones [x y r]` returns what the
    sightings add up to: clusters of mob spots on one level - the middle, the level `z`, the mob kinds,
    how many spots, how long ago seen, and a ready polygon.
+   Pass `map` to `pve_zones` and each zone also says `covered` (per cent already inside an area of
+   that map on its level) - 30 or more means it is NOT new ground.
 4. Keep the zones you like: `pve_area_add map poly z [char]` writes one into a map as a numbered farm
    area (the map is created when missing). Bind the map with `pve_set_key char grid NAME.navgrid` and
-   `geo` = `1`. `pve_areas map` lists what a map has.
+   `geo` = `1`. `pve_areas map` lists what a map has, `pve_area_del map k` removes one. An area laid over
+   another of its level by more than 30% is refused: the same ground twice makes `area next` walk in place.
 5. Farm: `pve_ctl "scout 0"`, then either `pve_ctl "area k"` (you pick the area) or bind a flow with
    `do=area next` and `on=taken 1300 -> ...` (the bot walks the areas itself and leaves a taken one).
 
