@@ -520,7 +520,7 @@
           <div class="mapstat" id="mapStat">—</div>
           <label class="ck" title="the panel cuts the walkable window out of PvePanel\data\geodata round the character and the bot moves by it (the window follows him). No map picked: he may go anywhere. A map picked: its walk area becomes the farm BOUNDARY - inside it the geodata rules, a 600-unit strip past it is seen and taunted into but never run, and the map's spots, rooms, rails and teleport still work"><input type="checkbox" data-k="geo"> geodata movement (a picked map = the boundary)</label>
           <div class="row" title="the steepest climb per 16-unit cell he still walks: 64 = everything the game allows, lower = flat ground only (steeper slopes are seen across but never run). 40 skips most ridge climbs"><span class="muted">max climb</span><input type="number" data-k="geo_slope" min="16" max="64" step="4" style="width:60px"><span class="muted">per cell · 64 = game limit, lower = flatter paths</span></div>
-          <div class="row"><button id="gridEdit">Open in the editor</button><button id="gridReload" title="The bot loads the map file again (after you saved it in the editor this happens by itself)">Reload in the bot</button><button id="geoView" hidden title="Show the geodata window the bot walks by right now - green = runs, blue = seen and shot into, red = wall. It refreshes by itself as the window follows the character; drawing a zone right over it works (Farm zone in the editor)">Geo view</button></div>
+          <div class="row"><button id="gridEdit">Open in the editor</button><button id="gridReload" title="The bot loads the map file again (after you saved it in the editor this happens by itself)">Reload in the bot</button><button id="geoView" hidden title="A layer over the map in the editor: the geodata window the bot walks by right now - green = runs, blue = seen and shot into, red = wall. It refreshes by itself as the window follows the character; the map you edit stays open. Click again to hide">Geo view</button></div>
         </div>
         <div class="sec">
           <h4>No target</h4>
@@ -1834,18 +1834,17 @@ function renderMapSide() {
     (!mp ? '' : (rails ? rails + ' rail' + (rails === 1 ? '' : 's') + ' on the map' : 'no rail (the geodata walks the last leg)')) +
     ' · ' + (cfg.death === 'return' ? 'on a death: back to the spot' : 'on a death: ' + (cfg.death === 'pause' ? 'pause' : 'wait') + ' (Alerts & misc)');
   $('gridEdit').disabled = !cfg.grid;
-  // the geo view: the window the bot walks by, opened on a click and refreshed in place as it moves
+  // the geo view: the window the bot walks by right now, as a LAYER over the map in the editor
+  // (a toggle - the map being edited stays on the screen; it refreshes itself as the window moves)
   const gv = $('geoView');
   gv.hidden = !num(cfg.geo, 0);
-  gv.onclick = () => { const n2 = nav(); if (!n2 || !cur) { toast('The editor is loading…'); return; } geoShown = ''; n2.open('geo_' + cur + '.navgrid', 'own'); };
-  if (num(cfg.geo, 0) && cur) {
-    const gf = 'geo_' + cur + '.navgrid', n2 = nav();
-    const gm = maps.own.find(m => m.name.toLowerCase() === gf.toLowerCase());
-    if (n2 && gm && n2.src() === 'own' && (n2.name() + '.navgrid').toLowerCase() === gf.toLowerCase() && geoShown !== cur + '|' + gm.mod) {
-      geoShown = cur + '|' + gm.mod;
-      n2.open(gf, 'own', true);
-    }
-  }
+  { const n2 = nav(), on = n2 && n2.geoViewOn ? n2.geoViewOn() : '';
+    if (on && on !== cur && n2.geoView) n2.geoView(num(cfg.geo, 0) ? cur : '');      // another character picked: his window
+    gv.classList.toggle('on', !!(n2 && n2.geoViewOn && n2.geoViewOn()));
+    gv.onclick = () => { const n3 = nav(); if (!n3 || !n3.geoView || !cur) { toast('The editor is loading…'); return; }
+      const now = n3.geoView(n3.geoViewOn() ? '' : cur);
+      gv.classList.toggle('on', !!now);
+      toast(now ? 'Geo view on: the bot\'s window over the map — green runs, blue seen only, red wall' : 'Geo view off'); }; }
   const rw = String(cfg.roam_wait || '3000 5000').split(/\s+/).map(Number);
   const a = $('roamMin'), b = $('roamMax');
   if (document.activeElement !== a) a.value = Math.round((rw[0] || 0) / 1000); if (document.activeElement !== b) b.value = Math.round((rw[1] || rw[0] || 0) / 1000);

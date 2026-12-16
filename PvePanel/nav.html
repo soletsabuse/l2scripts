@@ -2061,6 +2061,46 @@ async function geoPreview() {
   geoPrev = { x0: gx0, y0: gy0, w: gw, h: gh, cv: cv2 };
   draw();
 }
+// ===== the geo VIEW: the window the bot walks by right now, as a LAYER over whatever map is open =====
+// (it used to open the bot's geo_<tag> file as a map of its own and threw the edited one off the screen)
+let geoWin = null, geoWinTag = '', geoWinT = 0, geoWinVer = '';
+async function geoWinPoll() {
+  clearTimeout(geoWinT);
+  if (!geoWinTag) return;
+  let t = null;
+  try { t = await pveText('/api/map?src=own&name=' + encodeURIComponent('geo_' + geoWinTag + '.navgrid')); } catch (e) {}
+  if (geoWinTag && t) {
+    const vm = /^V (.+)$/m.exec(t), ver = vm ? vm[1].trim() : String(t.length);
+    if (ver !== geoWinVer) {
+      let gx0 = 0, gy0 = 0, gc = 16, gw = 0, gh = 0;
+      const rows = [];
+      for (const line of t.split(/\r?\n/)) {
+        if (line.startsWith('G ')) { const f = line.split(/\s+/); gx0 = +f[1]; gy0 = +f[2]; gc = +f[3] || 16; gw = +f[4]; gh = +f[5]; }
+        else if (line.startsWith('R ')) rows.push(line.slice(2));
+      }
+      if (gw > 0 && gh > 0 && rows.length) {
+        const c2 = document.createElement('canvas'); c2.width = gw; c2.height = gh;
+        const g2 = c2.getContext('2d'), img = g2.createImageData(gw, gh), u = new Uint32Array(img.data.buffer);
+        const COL = new Uint32Array(3);
+        [[61, 220, 132, 120], [79, 179, 255, 105], [255, 93, 108, 120]].forEach((c, i) => new Uint8Array(COL.buffer).set(c, i * 4));
+        for (let cy = 0; cy < gh; cy++) { const r = rows[cy] || '';
+          for (let cx = 0; cx < gw; cx++) { const ch = r[cx]; if (ch === '.') u[cy * gw + cx] = COL[0]; else if (ch === ',') u[cy * gw + cx] = COL[1]; else if (ch === '#') u[cy * gw + cx] = COL[2]; } }
+        g2.putImageData(img, 0, 0);
+        geoWin = { x0: gx0, y0: gy0, w: gw, h: gh, cell: gc, cv: c2 };
+        geoWinVer = ver;
+        draw();
+      }
+    }
+  } else if (geoWinTag && !geoWin) toast('No geo window of ' + geoWinTag + ' yet — the bot asks for one when it runs with the geodata movement');
+  if (geoWinTag) geoWinT = setTimeout(geoWinPoll, 1500);
+}
+// tag = show that character's window over the map, '' = off; returns what is on now
+function geoWinSet(tag) {
+  geoWinTag = tag || ''; geoWin = null; geoWinVer = ''; clearTimeout(geoWinT);
+  if (geoWinTag) geoWinPoll();
+  draw();
+  return geoWinTag;
+}
 function path(pts) { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(sx(p[0]), sy(p[1])) : ctx.moveTo(sx(p[0]), sy(p[1]))); }
 // draw() asks for one redraw on the next frame: a fast mouse sends far more moves than the screen shows frames
 let drawQ = 0;
@@ -2075,6 +2115,10 @@ function drawNow() {
     // the geo mode: the geodata passability over the drawn area (green runs, blue seen-only, red wall)
     if (geoPrev && geoOn()) ctx.drawImage(geoPrev.cv, sx(geoPrev.x0), sy(geoPrev.y0), geoPrev.w * 16 * scale, geoPrev.h * 16 * scale);
     ctx.restore(); }
+  if (geoWin) { ctx.save(); ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(geoWin.cv, sx(geoWin.x0), sy(geoWin.y0), geoWin.w * geoWin.cell * scale, geoWin.h * geoWin.cell * scale);
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1; ctx.setLineDash([6, 6]);
+    ctx.strokeRect(sx(geoWin.x0), sy(geoWin.y0), geoWin.w * geoWin.cell * scale, geoWin.h * geoWin.cell * scale); ctx.restore(); }
   if (zone) { ctx.setLineDash([8, 5]); ctx.lineWidth = 1.2; ctx.strokeStyle = '#c792ea'; path(zone.outer); ctx.closePath(); ctx.stroke();
     for (const h of zone.inner) { path(h); ctx.closePath(); ctx.stroke(); } ctx.setLineDash([]); }
   ctx.strokeStyle = '#5ee6ff'; ctx.lineWidth = 1.5; for (const s of strokes) { path(s); ctx.stroke(); }
@@ -2637,6 +2681,7 @@ window.navApi = {
   dirty: () => cfgDirty, name: () => fname, src: () => curSrc,
   follow: tag => { pveFollow = tag ? tag + '.navlive' : ''; },
   live: liveSet, fit: () => { fit(); draw(); },
+  geoView: geoWinSet, geoViewOn: () => geoWinTag,
 };
 save = savePanel; openFiles = openPanelDialog;
 $('save').onclick = () => savePanel();
