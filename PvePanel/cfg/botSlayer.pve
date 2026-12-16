@@ -1,8 +1,8 @@
 # PvePanel settings of botSlayer - written by the panel (pve.html); pve.txt reads them all the time
 run=1
-run_id=1797403848227
+run_id=1797440705318
 grid=IOP_EAST_PVE_FARM.navgrid
-grid_ver=1797407613363
+grid_ver=1797442650447
 spam_ms=100
 target_range=1600
 see_first=1
@@ -80,7 +80,7 @@ room_look=60
 town_wait=4 8
 preset=
 flow=FREE_SPOT
-corner=1
+corner=0
 rebuff_bypass=_bbs_buffer_show|book_use?name=s&pre=0&target=Player
 noalert=
 rule=1|S|130|self|0|0|0|0|0|0|0|1|1|300|1|0|1|0|0||mbuf-:130|cmb+|gath-||Thrill Fight

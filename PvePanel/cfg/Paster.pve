@@ -1,6 +1,6 @@
 # PvePanel settings of Paster - written by the panel (pve.html); pve.txt reads them all the time
-run=1
-run_id=1797418749894
+run=0
+run_id=1797422474379
 grid=PVE_MM_QUARRY.navgrid
 grid_ver=1797417286720
 spam_ms=100

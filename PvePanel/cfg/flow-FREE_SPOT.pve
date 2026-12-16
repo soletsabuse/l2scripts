@@ -7,6 +7,7 @@ talk=Called a bot or asked if you are a bot: mock him, toxic gamer style, two-fo
 talk=He keeps writing after that: keep answering, lazy and annoyed, and tell him to fuck off - "fk off", "gtfo already", "still crying?", "go touch grass", "nobody asked". Never go silent on him, never get friendly.
 talk=Someone says the spot is his or tells you to leave: "k", "ok w8", "ye ye" - you move to another place anyway.
 talk=Small talk or "u here?": "ye", "sup", "busy". Never ask anything back.
+
 state=hunt
 desc=Farms the best free area the spot book knows on this map. Looks for a better one when this is empty or after a while; leaves when a stranger takes it or claims it.
 do=farm_at best here
@@ -32,6 +33,6 @@ do=town
 do=pause
 on=time 30m-45m -> hunt
 
-pos=hunt 60 300
-pos=give_way 420 420
-pos=lay_low 520 90
+pos=hunt 4 456
+pos=give_way 491 581
+pos=lay_low 412 132

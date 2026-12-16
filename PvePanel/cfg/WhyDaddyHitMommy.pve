@@ -1,8 +1,8 @@
 # PvePanel settings of WhyDaddyHitMommy - written by the panel (pve.html); pve.txt reads them all the time
 run=1
-run_id=1797394395325
-grid=parnasus_kindered_last_.navgrid
-grid_ver=1797310678581
+run_id=1797436415824
+grid=FAFURION_KINDRED_PVP.navgrid
+grid_ver=1797431254939
 spam_ms=100
 target_range=900
 see_first=1
