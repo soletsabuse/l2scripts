@@ -493,6 +493,18 @@ namespace PvePanel
                     await Reply(s, 200, txt, "text/plain; charset=utf-8");
                     return;
                 }
+                case "/api/route":
+                {
+                    // a route over the geodata layers (floors included): the same answer the bot gets
+                    int P(string k, int d) { return q.TryGetValue(k, out var v) && int.TryParse(v, out var n) ? n : d; }
+                    int rx = P("x", 0), ry = P("y", 0), rtx = P("tx", 0), rty = P("ty", 0), rtz = P("tz", 0);
+                    if ((rx == 0 && ry == 0) || (rtx == 0 && rty == 0)) { await Reply(s, 400, "x y z tx ty needed"); return; }
+                    string rtxt;
+                    try { rtxt = GeoService.Route("http", rx, ry, P("z", 0), rtx, rty, rtz == 0 ? int.MinValue : rtz, P("slope", 40)); }
+                    catch (Exception e) { await Reply(s, 500, "route: " + e.Message); return; }
+                    await Reply(s, 200, rtxt, "text/plain; charset=utf-8");
+                    return;
+                }
                 case "/api/windows":
                 {
                     // the Adrenaline windows as the agent (winagent.txt in one window) reports them; 204 = no agent

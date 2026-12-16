@@ -150,6 +150,10 @@ const
   ROAM_MAX_MS       = 40000;
   OFF_MAP_MS        = 20000;     // standing off the map this long with no target -> paused (died and went to town...)
   PATH_REACHED      = 150;
+  ROUTE_WAIT_MS     = 2500;      // the panel's route answer is waited this long (it takes 50-200 ms)
+  ROUTE_REACH       = 130;       // this close to a route point -> the next one (no stop at every point)
+  ROUTE_Z           = 120;       // ... and on its floor: the height may differ this much + the distance left
+  FLOOR_Z           = 250;       // standing this far above / below a floor = another floor
   REBUFF_TRIES      = 20;
   PVP_FORGET_MS     = 8000;
   PVP_SCAN_MS       = 200;
@@ -284,6 +288,12 @@ var
   ArMinX, ArMinY, ArMaxX, ArMaxY: array[0..23] of integer;
   ArPX, ArPY: array[0..599] of integer;
   ArIdx: integer;                          // "area next": the round cursor (persists over the states)
+  ArZ: array[0..23] of integer;            // K area_z <k> <z>: the floor of an area (0 = any) - a tower has many
+  CfRouteSvc: boolean;                     // route_svc: long legs by the panel's route (floors included)
+  RtX, RtY, RtZ: array[0..399] of integer; // the route the panel gave: points to click one after another
+  RtN, RtSeqN: integer;
+  RtReached: boolean;                      // the route ends AT the goal (false: as near as the geodata lets)
+  FloorAt: cardinal;                       // the next try to walk to the area's floor
   CurRoom, LastRoom: integer;              // -1 = none
   RoomPauseTil: cardinal;
   RoomHadMobs, RoomsTold: boolean;
@@ -1063,6 +1073,7 @@ begin
   CfPmAlert := true;
   CfChatAlert := 1500;
   CfPartyLog := true;
+  CfRouteSvc := true;
   CfHOffSolo := ',';
   CfHOffPack := ',';
   CfHOffRooms := ',';
@@ -1477,6 +1488,7 @@ begin
     else if K = 'pm_alert' then CfPmAlert := V <> '0'
     else if K = 'chat_alert' then CfChatAlert := Clamp(StrToIntDef(V, 1500), 0, 10000)
     else if K = 'party_log' then CfPartyLog := V <> '0'
+    else if K = 'route_svc' then CfRouteSvc := V <> '0'
     else if K = 'h_off_solo' then CfHOffSolo := HOffCsv(V)
     else if K = 'h_off_pack' then CfHOffPack := HOffCsv(V)
     else if K = 'h_off_rooms' then CfHOffRooms := HOffCsv(V)
@@ -2906,6 +2918,7 @@ begin
   RmPtN := 0;
   ArN := 0;
   ArPtN := 0;
+  for i := 0 to 23 do ArZ[i] := 0;
   CurRoom := -1;
   LastRoom := -1;
   RoomsTold := false;
@@ -3020,7 +3033,11 @@ begin
         HasSafe := true;
       end else if Copy(S, 1, 11) = 'K teleport ' then MapTeleport := Trim(Copy(S, 12, Length(S)))
       else if Copy(S, 1, 10) = 'K geo_far ' then MapGeoFar := true
-      else if Copy(S, 1, 10) = 'K geo_out ' then MapGeoOut := true;
+      else if Copy(S, 1, 10) = 'K geo_out ' then MapGeoOut := true
+      else if Copy(S, 1, 9) = 'K area_z ' then begin   // the floor of a farm area (the editor stamps it)
+        i2 := FInt(S, 2, ' ', -1);
+        if (i2 >= 0) and (i2 <= 23) then ArZ[i2] := FInt(S, 3, ' ', 0);
+      end;
     end;
   L.Free;
   // the anchor of a room: its bound farm spot (F ... ROOM), else the middle of its polygon
@@ -3504,6 +3521,8 @@ begin
   // a flow state farming an AREA: only the mobs INSIDE its polygon (no radius needed)
   if FlowArea >= 0 then begin
     result := AreaInside(FlowArea, NX, NY);
+    // an area with a floor: the same polygon covers every storey - only ITS storey's mobs count
+    if result and (FlowArea <= 23) and (ArZ[FlowArea] <> 0) then result := Abs(NZ - ArZ[FlowArea]) <= FLOOR_Z;
     if not result then exit;
   end
   // a flow state with its own spot + radius: only the mobs round that spot
@@ -5113,10 +5132,149 @@ begin
     Say('[Return]', 'No buff ' + IntToStr(CfRebuffID) + ' after ' + IntToStr(Tries) + ' tries - on anyway', 128);
 end;
 
+// ===================== the route service: one whole path from the panel =====================
+// A geo window is flat (one height per cell) and a long leg is stitched from windows. The panel
+// walks the geodata LAYERS instead and answers with the whole path - short straight legs, pulled
+// off the walls, floors and stairs included. cfg\route_<tag>.req -> cfg\route_<tag>.rte
+
+// standing at X Y - and on its floor when the floor is known (Z = 0: any)
+function RouteAt(X, Y, Z, Reach: integer): boolean;
+begin
+  result := (Dist2D(X, Y) <= Reach) and ((Z = 0) or (Abs(User.Z - Z) <= FLOOR_Z));
+end;
+
+// asks for the way from where we stand and waits for the answer. True = RtX/RtY/RtZ[0..RtN-1]
+// hold it (RtN = 0: nothing to walk - we stand as near as it gets)
+function RouteAsk(X, Y, Z: integer): boolean;
+var L: TStringList;
+  Seq, S: string;
+  T: cardinal;
+  i, n: integer;
+begin
+  result := false;
+  RtN := 0;
+  RtReached := false;
+  Inc(RtSeqN);
+  Seq := IntToStr(GetTickCount) + '_' + IntToStr(RtSeqN);
+  L := TStringList.Create;
+  L.Add(Seq + '|' + Tag + '|' + IntToStr(User.X) + '|' + IntToStr(User.Y) + '|' + IntToStr(User.Z) + '|' +
+    IntToStr(X) + '|' + IntToStr(Y) + '|' + IntToStr(Z) + '|' + IntToStr(EffSlope()));
+  WriteText(Script.Path + 'cfg\route_' + Tag + '.req', L);
+  T := GetTickCount;
+  while (GetTickCount - T < ROUTE_WAIT_MS) and KeepOn() do begin
+    Delay(60);
+    L.Clear;
+    if not ReadText(Script.Path + 'cfg\route_' + Tag + '.rte', L) then continue;
+    if L.Count < 1 then continue;
+    S := L[0];
+    if Fld(S, 0, '|') <> Seq then continue;       // the answer to an older question
+    if Fld(S, 1, '|') <> '1' then break;          // the panel found no way at all
+    n := FInt(S, 2, '|', 0);
+    if n > 400 then n := 400;
+    if L.Count < n + 1 then continue;
+    RtReached := Fld(S, 3, '|') = '1';
+    for i := 0 to n - 1 do begin
+      RtX[i] := FInt(L[i + 1], 0, ' ', 0);
+      RtY[i] := FInt(L[i + 1], 1, ' ', 0);
+      RtZ[i] := FInt(L[i + 1], 2, ' ', 0);
+    end;
+    RtN := n;
+    result := true;
+    break;
+  end;
+  L.Free;
+end;
+
+// the long way by the panel's route: its points clicked one after another, no graph and no window
+// needed - the panel checked every leg on the geodata. Mobs hitting us are fought; a stall asks
+// for a fresh route from where we stand. True = at X Y (on its floor). False = no answer / no
+// headway: the caller's own run (the window legs) takes over
+function RouteRun(X, Y, Z, Reach: integer; Why: string): boolean;
+var i, Asks, Stalls, D, PX, PY, PZ, LastAskD: integer;
+  T: cardinal;
+  Whole: boolean;
+begin
+  result := false;
+  if not CfRouteSvc then exit;
+  Asks := 0;
+  Stalls := 0;
+  LastAskD := -1;
+  Whole := false;
+  while KeepOn() do begin
+    if RouteAt(X, Y, Z, Reach) then begin
+      result := true;
+      exit;
+    end;
+    D := Dist2D(X, Y);
+    // a route that could not END at the goal was walked to its last point and brought us no
+    // nearer: this is as close as the geodata lets (the goal stands in a wall / off the ground)
+    if Whole and (LastAskD >= 0) and (D > LastAskD - 100) then begin
+      result := (Z = 0) or (Abs(User.Z - Z) <= FLOOR_Z);
+      exit;
+    end;
+    Inc(Asks);
+    if Asks > 30 then exit;
+    What := Why + ' (' + IntToStr(D) + '): asking the panel for the way';
+    if not RouteAsk(X, Y, Z) then begin
+      if Asks = 1 then Dbg('[Route]', 'no answer from the panel - the window legs instead');
+      exit;
+    end;
+    if RtN = 0 then begin
+      result := (Z = 0) or (Abs(User.Z - Z) <= FLOOR_Z);
+      exit;
+    end;
+    if Asks = 1 then Say('[Route]', Why + ': ' + IntToStr(RtN) + ' points from the panel, ' + IntToStr(D) + ' to go', 0);
+    LastAskD := D;
+    Whole := false;
+    NavStepReset();
+    i := 0;
+    while (i < RtN) and KeepOn() do begin
+      PX := RtX[i];
+      PY := RtY[i];
+      PZ := RtZ[i];
+      T := GetTickCount;
+      NavMoveReset();
+      while KeepOn() do begin
+        D := Dist2D(PX, PY);
+        if (D <= ROUTE_REACH) and (Abs(User.Z - PZ) <= ROUTE_Z + D) then break;
+        if RouteAt(X, Y, Z, Reach) then begin
+          result := true;
+          exit;
+        end;
+        if PickHitter() <> 0 then begin
+          KillHitters();
+          NavStepReset();
+          NavMoveReset();
+          T := GetTickCount;
+          continue;
+        end;
+        if (NavStillMs() > 3500) or (GetTickCount - T > 25000) then break;
+        What := Why + ' (' + IntToStr(Dist2D(X, Y)) + ') - point ' + IntToStr(i + 1) + ' of ' + IntToStr(RtN);
+        NavStepPlain(PX, PY, PZ);
+        Delay(LoopMs());
+      end;
+      if not KeepOn() then exit;
+      D := Dist2D(PX, PY);
+      if not ((D <= ROUTE_REACH) and (Abs(User.Z - PZ) <= ROUTE_Z + D)) then begin
+        Inc(Stalls);                           // stalled on this point: a fresh route from here
+        Dbg('[Route]', 'stalled at point ' + IntToStr(i + 1) + ' of ' + IntToStr(RtN) + ' - asking again');
+        break;
+      end;
+      Stalls := 0;
+      Inc(i);
+    end;
+    if i >= RtN then Whole := not RtReached;
+    if Stalls >= 4 then begin
+      Say('[Route]', Why + ': no headway on the panel route - the old way', 128);
+      exit;
+    end;
+  end;
+end;
+
 // the way back to the spot (death = return, up in town / started far from the map): Aden -> the buffer, the supplies ->
 // the hops (the gatekeeper + the teleport, then every hop= line) -> the rail from the landing point -> the spot. True = there
 function ReturnToSpot(): boolean;
-var X, Y, Z, k, StartK, Npc, HX, HY, HZ, Tries, D, LastD, Barren: integer;
+var X, Y, Z, k, StartK, Npc, HX, HY, HZ, Tries, D, LastD, Barren, GoalZ: integer;
   WalkOnly: boolean;
   Bp: string;
 begin
@@ -5126,6 +5284,7 @@ begin
     PauseRun('the way back: the map has no farm spot (star) and no safe point');
     exit;
   end;
+  GoalZ := Z;                               // the spot's own floor (0 = not set): the route must not take OUR height for it
   if Z = 0 then Z := User.Z;
   Phase := 'return';
   CurTarget := 0;
@@ -5204,6 +5363,10 @@ begin
       if not KeepOn() then exit;
     end;
   RailWalk();
+  if not KeepOn() then exit;
+  // the whole last leg by the panel's route first: one path over the geodata layers, no window
+  // seams, floors included. No answer / no headway there - the window legs below, as before
+  if EffGeo() then RouteRun(X, Y, GoalZ, PATH_REACHED, 'to the spot');
   if not KeepOn() then exit;
   // the last leg can be long with no rail (geo): legs of runs, the window re-anchoring between them
   // (Service loads it mid-run) - given up only when a leg no longer gets us closer
@@ -6515,6 +6678,20 @@ begin
     exit;
   end;
   if MapOk and (not FarFromMap()) then FlowWentTown := false;   // home again: the flow's trip is over
+  // the flow's area is on ANOTHER FLOOR (a tower: one polygon, many storeys): the panel's route
+  // takes us up / down the stairs to it - the flat window cannot. Nothing on us first
+  if (FlowArea >= 0) and (FlowArea <= 23) and (FlowArea < ArN) and (ArZ[FlowArea] <> 0) and
+     (Abs(User.Z - ArZ[FlowArea]) > FLOOR_Z) and (GetTickCount >= FloorAt) and (not AnyOnUs()) then begin
+    Phase := 'return';
+    Say('[Flow]', 'area ' + IntToStr(FlowArea) + ' is on another floor (z ' + IntToStr(ArZ[FlowArea]) + ', we stand at ' +
+      IntToStr(User.Z) + ') - walking there', 0);
+    if not RouteRun(ArAX[FlowArea], ArAY[FlowArea], ArZ[FlowArea], 400, 'to the area ' + IntToStr(FlowArea)) then begin
+      FloorAt := GetTickCount + 20000;       // no way found now: farm where we are, another go later
+      Say('[Flow]', 'no way to the floor of area ' + IntToStr(FlowArea) + ' right now - another go in 20 s', 128);
+    end;
+    Phase := 'farm';
+    exit;
+  end;
   CheckCasts();
   CheckWeapon();
   try

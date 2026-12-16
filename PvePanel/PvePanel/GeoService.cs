@@ -19,7 +19,7 @@ namespace PvePanel
     /// (+ 64 cell shorts, x-major), anything else = multilayer (per cell: ushort count + count
     /// shorts). Cell short: height = signed(v &amp; 0xFFF0) &gt;&gt; 1, NSWE = v &amp; 15 (0 = standable but
     /// walled in - not walkable for us).</summary>
-    static class GeoService
+    static partial class GeoService
     {
         const int Cell = 16, WorldX0 = -294912, WorldY0 = -262144, ZRange = 400;
         static readonly Regex TagRe = new Regex(@"^[A-Za-z0-9_-]{1,40}$");
@@ -52,13 +52,14 @@ namespace PvePanel
             {
                 try { Scan(); }
                 catch (Exception e) { Log("scan: " + e); }
-                try { await Task.Delay(250, ct); } catch (OperationCanceledException) { }
+                try { await Task.Delay(80, ct); } catch (OperationCanceledException) { }   // a route answer should not wait a quarter second
             }
         }
 
         static void Scan()
         {
             SweepStaleCmd();
+            ScanRoutes();
             string[] reqs;
             try { reqs = Directory.GetFiles(Paths.CfgDir, "geo_*.req"); }
             catch (IOException) { return; }

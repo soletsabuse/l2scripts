@@ -397,7 +397,7 @@ const TOOLS = {
   fill: ['fill', 'Fill', 'Click inside a closed shape to flood it with the chosen colour, like in Paint. With "Stop at run lines" the run lines work as walls.'],
   route: ['route', 'Route A→B', 'Click A, then B: the orange line is exactly how the bot will run it.'],
   room: ['room', 'Room', 'Click the corners; Enter or a click on the first corner closes it, Esc cancels, Backspace removes the last corner. Drag a corner to move it. Room settings — the panel on the right.'],
-  farea: ['room', 'Farm area', 'A NUMBERED farm polygon for the flows (do=area 0/1/… or "area next"): click the corners, Enter / the first corner closes it. Click inside one to select, Delete removes it, drag a corner to move. The number = the draw order.'],
+  farea: ['room', 'Farm area', 'A NUMBERED farm polygon for the flows (do=area 0/1/… or "area next"): click the corners, Enter / the first corner closes it. Click inside one to select / drag it, Delete removes it, drag a corner to move, Shift+click an edge adds a corner. Z = this area is on the storey the character stands on (Shift+Z: any). The number = the draw order.'],
   area: ['area', 'Farm area', 'Click the corners; Enter or a click on the first corner closes the polygon and fills its INSIDE with Walkable cells — the farm boundary for the geodata movement. Rough is fine: the geodata brings the precision. Esc cancels, Backspace removes the last corner.'],
   spot: ['star', 'Farm spot', 'Click to place, drag the star to move. Coordinates and rooms — the panel on the right.'],
   safe: ['shield', 'Safe point', 'Click to place, drag to move.'],
@@ -903,8 +903,10 @@ function parseFile(text, name) {
       rooms = []; spots = []; safe = null; unodes = []; bans = []; rails = []; railDraw = null; cfg = {}; cfgExtra = []; setClean();
       fareas = []; fareaDraw = null; selFarea = -1;
       zpolys = []; zDrag = null; zMove = null; selZpoly = -1;
+      const areaZ = {};                 // the floors of the farm areas, by number
       for (const line of text.split(/\r?\n/)) {
-        if (line.startsWith('K ')) cfgParse(line);
+        if (line.startsWith('K area_z ')) { const f = line.trim().split(/\s+/); areaZ[+f[2]] = +f[3] || 0; }
+        else if (line.startsWith('K ')) cfgParse(line);
         else if (line.startsWith('A ')) { const f = line.trim().split(/\s+/), pts = [];
           for (let i = 1; i + 1 < f.length; i += 2) pts.push([+f[i], +f[i + 1]]);
           if (pts.length >= 3) fareas.push({ pts }); }
@@ -921,6 +923,7 @@ function parseFile(text, name) {
         else if (line.startsWith('W ')) { const f = line.trim().split(/\s+/).slice(1).map(Number), pts = [];
           for (let i = 0; i + 1 < f.length; i += 2) pts.push([f[i], f[i + 1]]); if (pts.length >= 2) rails.push(railSplit(pts)); }
       }
+      fareas.forEach((a, i) => { if (areaZ[i]) a.z = areaZ[i]; });
       roomsUi(); }
   } else if (/AddCorner|SetSafePoint|SetPackFarm|RunFarm/.test(text)) {
     if (/SetPackFarm|AddSupply|SetBuff|SetLogin/.test(text) && confirm('Take the settings from ' + name + ' into Settings? (pack, mobs, weapon, buff, supplies…)')) {
@@ -953,6 +956,7 @@ function gridText() {
   for (const r of rows) L.push(r);
   // the farm script settings (tab Settings), then the map extras: rooms (name min mode prio polygon), farm spots, safe point
   L.push(...cfgLines());
+  fareas.forEach((a, i) => { if (a.z) L.push('K area_z ' + i + ' ' + Math.round(a.z)); });   // a farm area's floor (a tower: one polygon, many storeys)
   for (const r of rooms) if (r.pts.length >= 3)
     L.push('Q ' + r.name.replace(/\s+/g, '_') + ' ' + r.min + ' ' + r.mode + ' ' + r.prio + ' ' + r.pts.map(p => Math.round(p[0]) + ' ' + Math.round(p[1])).join(' '));
   for (const a of fareas)
@@ -2104,6 +2108,8 @@ function drawNow() {
     const cxa = a.pts.reduce((q, p) => q + p[0], 0) / a.pts.length, cya = a.pts.reduce((q, p) => q + p[1], 0) / a.pts.length;
     ctx.font = 'bold 22px system-ui'; ctx.lineWidth = 4; ctx.strokeStyle = '#000'; ctx.fillStyle = '#ffb703';
     ctx.strokeText(String(i), sx(cxa) - 6, sy(cya) + 8); ctx.fillText(String(i), sx(cxa) - 6, sy(cya) + 8);
+    if (a.z) { ctx.font = 'bold 12px system-ui'; ctx.lineWidth = 3; const zt = 'floor z ' + a.z;
+      ctx.strokeText(zt, sx(cxa) - 6, sy(cya) + 24); ctx.fillText(zt, sx(cxa) - 6, sy(cya) + 24); }
   });
   if (fareaDraw) { ctx.setLineDash([6, 4]); ctx.strokeStyle = '#ff9f1c'; ctx.lineWidth = 2;
     path(fareaDraw.cursor ? [...fareaDraw.pts, fareaDraw.cursor] : fareaDraw.pts); ctx.stroke(); ctx.setLineDash([]); }
@@ -2300,6 +2306,25 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Enter' && roomDraw) closeRoom();
   if (e.key === 'Escape' && roomDraw) { roomDraw = null; draw(); }
   if (e.key === 'Backspace' && roomDraw && roomDraw.pts.length > 1) { roomDraw.pts.pop(); draw(); e.preventDefault(); }
+  if ((e.key === 'z' || e.key === 'Z') && !e.ctrlKey && !e.metaKey && (tool === 'farea' || tool === 'spot')) {
+    // the floor: stand the character on the storey, press Z - the area / the spot under the mouse takes his height
+    const L0 = liveMain(), cz = L0 && L0.d && L0.d.u ? Math.round(L0.d.u.z) : 0;
+    if (tool === 'farea' && selFarea >= 0 && fareas[selFarea]) {
+      if (e.shiftKey) { delete fareas[selFarea].z; toast('Farm area ' + selFarea + ': any floor again'); }
+      else if (!cz) { toast('No live character on the map — Live must see the bot to take his floor'); return; }
+      else { fareas[selFarea].z = cz; toast('Farm area ' + selFarea + ': floor z ' + cz + ' (the character\'s) — only this storey is farmed, the bot walks the stairs to it'); }
+      dirty(); draw(); fareaAutoSave(); e.preventDefault(); return;
+    }
+    if (tool === 'spot' && mouse) {
+      const k = spots.findIndex(q => Math.hypot(sx(q.x) - mouse[0], sy(q.y) - mouse[1]) < 14);
+      if (k >= 0) {
+        if (e.shiftKey) { spots[k].z = 0; toast('Farm spot: any floor again'); }
+        else if (!cz) { toast('No live character on the map — Live must see the bot to take his floor'); return; }
+        else { spots[k].z = cz; toast('Farm spot: floor z ' + cz + ' (the character\'s)'); }
+        dirty(); roomsUi(); draw(); fareaAutoSave(); e.preventDefault(); return;
+      }
+    }
+  }
   if (e.key === 'Enter' && fareaDraw) closeFarea();
   if (e.key === 'Escape' && fareaDraw) { fareaDraw = null; draw(); }
   if (e.key === 'Backspace' && fareaDraw && fareaDraw.pts.length > 1) { fareaDraw.pts.pop(); draw(); e.preventDefault(); }
