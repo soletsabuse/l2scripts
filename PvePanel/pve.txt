@@ -2889,6 +2889,7 @@ procedure LoadMap();
 var L: TStringList;
   i, i2, k2, SumX, SumY: integer;
   S, K, F, MapName: string;
+  T0, T1: cardinal;
 begin
   MapWanted := false;
   MapTried := true;
@@ -2933,8 +2934,10 @@ begin
   What := 'loading the map ' + MapName;
   DumpState();                                // the page sees it before a long build
   Say('[Map]', 'Loading ' + MapName, 0);
+  T0 := GetTickCount;
   NavSetGrid(MapName);
   NavBuild();
+  T1 := GetTickCount;
   MapOk := NavGridIs(MapName);
   // its farm spots (F x y z) and the safe point (S x y z): roam points / where to rebuff.
   // The window file swaps under us (the panel re-cuts it every few seconds): NavBuild above may
@@ -3066,7 +3069,11 @@ begin
       if HasSafe then MapMsg := MapMsg + ', a safe point';
     end;
   end else MapMsg := 'the map ' + MapName + ' did not load';
-  Say('[Map]', MapMsg, 0);
+  // the cost of this load in the log: the graph (built here in the interpreter, or taken ready
+  // from the panel's cache) and the whole load - the bot stands still for exactly this long
+  S := 'built';
+  if NavFromCache() then S := 'cache';
+  Say('[Map]', MapMsg + ' [graph ' + S + ' ' + IntToStr(T1 - T0) + ' ms, load ' + IntToStr(GetTickCount - T0) + ' ms]', 0);
   if not RunOn then What := 'paused - start it on the panel';
 end;
 

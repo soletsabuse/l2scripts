@@ -543,8 +543,187 @@ namespace PvePanel
                           .Append(y0 + bestI / w * Cell + Cell / 2).Append(" 0\r\n");
                 }
             }
-            try { PveServer.WriteSwap(Path.Combine(Paths.NavDir, "geo_" + tag + ".navgrid"), Encoding.ASCII.GetBytes(sb.ToString())); }
+            var text = sb.ToString();
+            // the graph cache goes out FIRST: when the script sees the new window its graph is
+            // already there and the 0.8-1.5 s interpreted build (a frozen bot) becomes a file load
+            try { WriteNavCache("geo_" + tag + ".navgrid", text); }
+            catch (Exception e) { Log("navcache: " + e.Message); }
+            try { PveServer.WriteSwap(Path.Combine(Paths.NavDir, "geo_" + tag + ".navgrid"), Encoding.ASCII.GetBytes(text)); }
             catch (Exception e) { Log("write: " + e.Message); }
+        }
+
+        // ---- the nav graph of a window, built HERE instead of in the script's interpreter ----
+        // Mirrors pve_nav.pas NavBuild for a .navgrid (no rails): the same corner nodes, the same
+        // links, the same run-margin cells, written as Nav\cache\<grid>.navcache in the script's own
+        // cache format - NmLoadCache takes it and skips the build. The numbers below are the
+        // script's constants; a mismatch only makes the key differ and the script builds as before
+        const int NcFmt = 2, NcRunClear = 72, NcNavClear = 40, NcNodeGap = 64, NcBanR = 40, NcLinkMax = 2500, NcMaxNodes = 600;
+
+        static void WriteNavCache(string gridFile, string text)
+        {
+            // the kill switch: cfg\navcache.off = the script builds its graphs itself, as before
+            if (File.Exists(Path.Combine(Paths.CfgDir, "navcache.off"))) return;
+            int x0 = 0, y0 = 0, cell = 0, w = 0, h = 0, cnt = 0, total = 0;
+            string ver = "";
+            var rows = new List<string>();
+            var nx = new List<int>();
+            var ny = new List<int>();
+            var bx = new List<int>();
+            var by = new List<int>();
+            int userN = 0;
+            foreach (var raw in text.Split('\n'))
+            {
+                var s = raw.EndsWith("\r") ? raw.Substring(0, raw.Length - 1) : raw;
+                if (s.Length < 2) continue;
+                var k2 = s.Substring(0, 2);
+                if (k2 == "R " || k2 == "G " || k2 == "N " || k2 == "X " || k2 == "W ") { total += s.Length; cnt++; }
+                if (k2 == "R ") { rows.Add(s); continue; }
+                if (k2 == "W ") return;                       // rails: the script's own build knows them
+                var f = s.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (f[0] == "G" && f.Length >= 6)
+                {
+                    x0 = int.Parse(f[1]); y0 = int.Parse(f[2]); cell = int.Parse(f[3]);
+                    w = int.Parse(f[4]); h = int.Parse(f[5]);
+                }
+                else if (f[0] == "V" && f.Length >= 2) ver = f[1];
+                else if (f[0] == "N" && f.Length >= 3 && userN < NcMaxNodes)
+                {
+                    nx.Add(int.Parse(f[1])); ny.Add(int.Parse(f[2])); userN++;
+                }
+                else if (f[0] == "X" && f.Length >= 3) { bx.Add(int.Parse(f[1])); by.Add(int.Parse(f[2])); }
+            }
+            if (w <= 0 || h <= 0 || cell <= 0 || ver == "") return;
+            int n = w * h;
+            var free = new bool[n];
+            var view = new bool[n];
+            bool hasView = false;
+            for (int cy = 0; cy < h && cy < rows.Count; cy++)
+            {
+                var r = rows[cy];
+                int len = Math.Min(w, r.Length - 2);
+                for (int cx = 0; cx < len; cx++)
+                {
+                    char c = r[cx + 2];
+                    if (c == '.') { free[cy * w + cx] = true; view[cy * w + cx] = true; }
+                    else if (c == ',') { view[cy * w + cx] = true; hasView = true; }
+                }
+            }
+            bool Safe(int cx, int cy) => cx >= 0 && cy >= 0 && cx < w && cy < h && free[cy * w + cx];
+            // corner nodes: a free cell whose diagonal neighbour is a wall while both side neighbours
+            // are free, stepped off the corner by up to NAV_CLEAR where there is room
+            int erode = Math.Max(1, (NcNavClear + cell / 2) / cell);
+            for (int cy = 0; cy < h; cy++)
+                for (int cx = 0; cx < w; cx++)
+                {
+                    if (!free[cy * w + cx]) continue;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int dx = k % 2 == 0 ? 1 : -1, dy = k < 2 ? 1 : -1;
+                        if (Safe(cx + dx, cy + dy) || !Safe(cx + dx, cy) || !Safe(cx, cy + dy)) continue;
+                        int px = cx, py = cy;
+                        for (int j = 1; j <= erode; j++)
+                        {
+                            if (Safe(cx - dx * j, cy - dy * j) && Safe(cx - dx * j + dx, cy - dy * j) && Safe(cx - dx * j, cy - dy * j + dy))
+                            { px = cx - dx * j; py = cy - dy * j; }
+                            else break;
+                        }
+                        int X = x0 + px * cell + cell / 2, Y = y0 + py * cell + cell / 2;
+                        bool near = false;
+                        for (int i = 0; i < nx.Count && !near; i++)
+                            if (Math.Abs(nx[i] - X) <= NcNodeGap && Math.Abs(ny[i] - Y) <= NcNodeGap) near = true;
+                        for (int i = 0; i < bx.Count && !near; i++)
+                            if (Math.Abs(bx[i] - X) <= NcBanR && Math.Abs(by[i] - Y) <= NcBanR) near = true;
+                        if (!near && nx.Count < NcMaxNodes) { nx.Add(X); ny.Add(Y); }
+                        break;
+                    }
+                }
+            int N = nx.Count;
+            // links: every pair within NAV_LINK_MAX with a free straight line (sampled every half cell,
+            // outside the grid = free - NmLineFree(Safe) to the letter)
+            bool FreeAt(int X, int Y)
+            {
+                if (X < x0 || Y < y0) return true;
+                int cx = (X - x0) / cell, cy = (Y - y0) / cell;
+                if (cx >= w || cy >= h) return true;
+                return free[cy * w + cx];
+            }
+            var links = new List<int>[N];
+            for (int i = 0; i < N; i++)
+                for (int j = i + 1; j < N; j++)
+                {
+                    double ddx = nx[j] - nx[i], ddy = ny[j] - ny[i];
+                    double L = Math.Sqrt(ddx * ddx + ddy * ddy);
+                    if (L > NcLinkMax) continue;
+                    int m = cell >= 16 ? (int)(L / (cell * 0.5)) + 1 : (int)(L / 8) + 1;
+                    bool ok = true;
+                    for (int k = 0; k <= m && ok; k++)
+                    {
+                        double t = (double)k / m;
+                        if (!FreeAt((int)Math.Round(nx[i] + ddx * t), (int)Math.Round(ny[i] + ddy * t))) ok = false;
+                    }
+                    if (ok) (links[i] ??= new List<int>()).Add(j);
+                }
+            // the run margin: a cell with every cell of the (2R+1) square free and inside the grid
+            int R = (NcRunClear + cell - 1) / cell;
+            var sum = new int[(w + 1) * (h + 1)];
+            for (int cy = 0; cy < h; cy++)
+            {
+                int acc = 0;
+                for (int cx = 0; cx < w; cx++)
+                {
+                    if (free[cy * w + cx]) acc++;
+                    sum[(cy + 1) * (w + 1) + cx + 1] = sum[cy * (w + 1) + cx + 1] + acc;
+                }
+            }
+            var run = new bool[n];
+            int full = (2 * R + 1) * (2 * R + 1);
+            for (int cy = R; cy < h - R; cy++)
+                for (int cx = R; cx < w - R; cx++)
+                {
+                    int a = sum[(cy + R + 1) * (w + 1) + cx + R + 1] - sum[(cy - R) * (w + 1) + cx + R + 1]
+                          - sum[(cy + R + 1) * (w + 1) + cx - R] + sum[(cy - R) * (w + 1) + cx - R];
+                    run[cy * w + cx] = a == full;
+                }
+            var o = new StringBuilder(n / 4 + N * 40 + 256);
+            o.Append("NAVCACHE ").Append(NcFmt).Append(' ').Append(ver).Append(' ').Append(cnt).Append('.').Append(total)
+             .Append(' ').Append(NcRunClear).Append(' ').Append(x0).Append(' ').Append(y0).Append(' ').Append(cell)
+             .Append(' ').Append(w).Append(' ').Append(h).Append(' ').Append(userN).Append(' ').Append(bx.Count).Append("\r\n");
+            for (int i = 0; i < N; i++)
+                o.Append("N ").Append(nx[i]).Append(' ').Append(ny[i]).Append(" -1 0\r\n");
+            for (int i = 0; i < N; i++)
+            {
+                if (links[i] == null) continue;
+                o.Append('L').Append(i.ToString("D5"));
+                foreach (int j in links[i]) o.Append(j.ToString("D5"));
+                o.Append("\r\n");
+            }
+            void Runs(char kind, Func<int, bool> on)
+            {
+                for (int cy = 0; cy < h; cy++)
+                {
+                    int a = -1;
+                    bool any = false;
+                    for (int cx = 0; cx <= w; cx++)
+                    {
+                        bool fr = cx < w && on(cy * w + cx);
+                        if (fr && a < 0) a = cx;
+                        else if (!fr && a >= 0)
+                        {
+                            if (!any) { o.Append(kind).Append(cy.ToString("D5")); any = true; }
+                            o.Append(a.ToString("D5")).Append((cx - 1).ToString("D5"));
+                            a = -1;
+                        }
+                    }
+                    if (any) o.Append("\r\n");
+                }
+            }
+            Runs('F', i => free[i]);
+            Runs('R', i => run[i]);
+            if (hasView) Runs('V', i => view[i] && !free[i]);
+            o.Append("END\r\n");
+            var dir = Path.Combine(Paths.NavDir, "cache");
+            Directory.CreateDirectory(dir);
+            PveServer.WriteSwap(Path.Combine(dir, gridFile + ".navcache"), Encoding.ASCII.GetBytes(o.ToString()));
         }
 
         /// <summary>A stale agent.cmd is a replay bomb: a re-initialized window agent that lost its

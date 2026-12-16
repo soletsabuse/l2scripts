@@ -32,6 +32,7 @@ procedure NavSetCell(Cell: integer);          // cell of the zone grid (default 
 procedure NavSetTrace(TraceFile: string);     // + wall trace .navtrace (Library\Nav) over the zone
 procedure NavAddSeed(X, Y: integer);          // a point surely walkable (farm point): its piece stays
 function NavBuild(): boolean;                 // build the graph now (once; later calls do nothing)
+function NavFromCache(): boolean;             // the last NavBuild took the graph from its cache
 // PvePanel: forget the map and its graph - then NavSetGrid / NavSetZone + NavBuild take another one (the script runs on)
 procedure NavReset();
 function NavIsReady(): boolean;               // there is a map
@@ -1509,6 +1510,11 @@ begin
     Engine.Msg('[Nav]', 'Cannot write the graph cache ' + NmCachePath(), 128);
   end;
   C.Free;
+end;
+
+function NavFromCache(): boolean;
+begin
+  result := NmCached;
 end;
 
 function NavGridIs(GridFile: string): boolean;
