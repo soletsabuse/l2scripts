@@ -1124,11 +1124,7 @@ function closeArea() {
   if (!areaDraw || areaDraw.pts.length < 3) { areaDraw = null; draw(); return; }
   const pts = areaDraw.pts;
   areaDraw = null;
-  if (!grid) {
-    const c = +prompt('Cell for the new map, game units (40 is right for a geo boundary — the geodata brings the precision)', 40);
-    if (!(c >= 2)) { draw(); return; }
-    $('cell').value = Math.round(c);
-  }
+  if (!grid && !(+$('cell').value >= 2)) $('cell').value = 40;   // a cleared / new map: 40 suits a geo boundary
   snapshot();
   const n = paintPolyCells(pts);
   zpolys.push({ pts });
@@ -1199,7 +1195,7 @@ function closeFarea() {
 // a drawn / moved / removed farm area saves itself into the map right away — "I drew areas and
 // the bot saw none" was a forgotten Save. Only a map already living in PvePanel\Nav saves silently
 function fareaAutoSave() {
-  if (curSrc === 'own' && fname && grid) savePanel();
+  if (curSrc === 'own' && fname) savePanel();
 }
 
 // ===== settings of the farm script: "K key value" lines of the .navgrid (spot_farm_pack_nav.pas, PkSetting) =====
@@ -2415,7 +2411,7 @@ $('regen').onclick = () => { if (!grid) { regen(); return; } if (cfgDirty && gri
 $('zoneBtn').onclick = () => {
   // a real map already on the screen: the zone is drawn INTO it, no new map, no re-binding -
   // the one-click fresh zone_<tag> flow stays for an empty screen and the bot's live geo view
-  if (grid && fname && !/^geo_/i.test(fname)) {
+  if (fname && !/^geo_/i.test(fname)) {
     setTool('area');
     toast('Draw the zone into THIS map: click the corners, Enter or the first corner closes it. Existing outlines: corners drag, a click inside moves one, Delete removes it');
     return;
@@ -2547,7 +2543,16 @@ async function openPanelDialog() {
 }
 async function savePanel(asName) {
   if (typeof asName !== 'string') asName = '';          // a button click hands the event in here
-  if (!grid) { toast('Nothing to save: paint the map first'); return false; }
+  // farm areas / spots with no painted cells (after Clear map): with the geodata movement the
+  // areas ARE the boundary - an empty grid goes under them so the file has its frame
+  if (!grid && (fareas.length || zpolys.length || spots.length)) {
+    if (!(+$('cell').value >= 2)) $('cell').value = 40;
+    for (const a of fareas) for (const q of a.pts) ensure(q[0], q[1]);
+    for (const z of zpolys) for (const q of z.pts) ensure(q[0], q[1]);
+    for (const s of spots) ensure(s.x, s.y);
+    gridImg = null;
+  }
+  if (!grid) { toast('Nothing to save: draw a farm zone or a farm area first'); return false; }
   let name = asName || (curSrc === 'own' ? fname : '');
   if (!name) { saveAsDialog(); return false; }
   name = name.trim().replace(/\.navgrid$/i, '').replace(/[^A-Za-z0-9 _.-]/g, '_').slice(0, 52);

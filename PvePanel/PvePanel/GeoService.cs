@@ -362,6 +362,13 @@ namespace PvePanel
                         }
                         else far = false;
                     }
+                    else if (B.AreaBox.Count > 0)
+                    {
+                        // a map of farm AREAS only (no painted cells): the first area's middle is the zone
+                        var ab = B.AreaBox[0];
+                        farX = (ab[0] + ab[2]) / 2;
+                        farY = (ab[1] + ab[3]) / 2;
+                    }
                     else far = false;
                 }
                 else
