@@ -266,10 +266,9 @@
     <button data-tool="route" data-ic="route" title="Route A→B: how the bot will run">Route</button>
   </div>
   <div class="grp seg">
-    <button id="zoneBtn" class="primary" data-ic="area" title="THE quick way: a fresh zone_<nick> map, you click the corners of the farm zone (Enter closes), it saves itself and the character farms it with the geodata movement. Works right over the Geo view too">Farm zone</button>
+    <button id="zoneBtn" class="primary" data-ic="area" title="The farm zone polygon: click the corners, Enter or the first corner closes it - the INSIDE becomes Walkable (the boundary of the geodata movement) and the outline stays editable (corners drag, a click inside moves it, Shift+click an edge adds a corner, Delete removes it). On an empty screen / the Geo view it starts a fresh zone_<nick> map that binds itself to the character">Farm zone</button>
     <button data-tool="room" data-ic="room">Room</button>
     <button data-tool="farea" data-ic="room">F-area</button>
-    <button data-tool="area" data-ic="area" title="Farm area: click the corners of a polygon, Enter or the first corner closes it - the INSIDE becomes Walkable cells. That is the boundary for the geodata movement: rough is fine, the geodata brings the precision">Area</button>
     <button data-tool="spot" data-ic="star">Spot</button>
     <button data-tool="safe" data-ic="shield">Safe</button>
     <button data-tool="node" data-ic="node" title="Own graph node: the bot runs through it too">Node</button>
@@ -2161,6 +2160,7 @@ function finishRail() {
 }
 function setTool(t) { if (t !== 'room') roomDraw = null; if (t !== 'area') { areaDraw = null; selZpoly = -1; zDrag = null; zMove = null; } if (t !== 'farea') { fareaDraw = null; selFarea = -1; } if (t !== 'rail' && railDraw) finishRail();
   tool = t; document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  $('zoneBtn').classList.toggle('on', t === 'area');   // the zone button IS the area tool now
   const m = TOOLS[t]; $('toolName').innerHTML = icon(m[0]) + m[1]; $('toolHint').textContent = m[2];
   $('optBrush').style.display = t === 'brush' ? '' : 'none'; $('optFill').style.display = t === 'fill' ? '' : 'none'; layoutTop();
   cv.style.cursor = t === 'brush' ? 'none' : t === 'fill' ? 'cell' : 'crosshair'; draw(); }
