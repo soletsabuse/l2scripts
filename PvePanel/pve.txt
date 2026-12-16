@@ -2893,9 +2893,16 @@ begin
   NavSetGrid(MapName);
   NavBuild();
   MapOk := NavGridIs(MapName);
-  // its farm spots (F x y z) and the safe point (S x y z): roam points / where to rebuff
+  // its farm spots (F x y z) and the safe point (S x y z): roam points / where to rebuff.
+  // The window file swaps under us (the panel re-cuts it every few seconds): NavBuild above may
+  // read it fine while THIS read lands in the swap and silently loses the extras (farm spots,
+  // the A areas, the K way) until the next window - "I have areas and he says there are none"
   L := TStringList.Create;
-  if ReadText(F, L) then
+  if not ReadText(F, L) then begin
+    Delay(150);
+    if not ReadText(F, L) then L.Clear;
+  end;
+  if L.Count > 0 then
     for i := 0 to L.Count - 1 do begin
       S := L[i];
       K := Copy(S, 1, 2);
@@ -6101,17 +6108,17 @@ begin
     else if Verb = 'area' then begin
       if FlowSetArea(A) then FlowWantArea := ''
       else begin
-        FlowWantArea := A;                     // the map may still be loading: LoadMap hands it over then
-        if MapOk then Say('[Flow]', 'area ' + A + ': this map has no farm area (A) - draw one with F-area', 128)
-        else Say('[Flow]', 'area ' + A + ': waiting for the map', 0);
+        // quiet and once: the loaded window may simply have swapped without its extras for a
+        // moment - LoadMap hands the area over as soon as a window WITH the A polygons lands
+        if FlowWantArea <> A then Say('[Flow]', 'area ' + A + ': no farm areas in the loaded window yet - waiting', 0);
+        FlowWantArea := A;
       end;
     end
     else if Verb = 'spot' then begin
       if FlowSetSpot(A) then FlowWantSpot := ''
       else begin
+        if FlowWantSpot <> A then Say('[Flow]', 'spot ' + A + ': no farm spots in the loaded window yet - waiting', 0);
         FlowWantSpot := A;
-        if MapOk then Say('[Flow]', 'spot ' + A + ': this map has no farm spot (F)', 128)
-        else Say('[Flow]', 'spot ' + A + ': waiting for the map', 0);
       end;
     end
     else if Verb = 'town' then begin
