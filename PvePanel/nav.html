@@ -2490,14 +2490,16 @@ function curCharTag() {
   const m = /^(?:geo|zone)_(.+)$/i.exec(fname || '');
   return m ? m[1] : '';
 }
-// one-click farm zone for the panel: a fresh map zone_<tag>, the Area tool armed; the closed
-// polygon saves itself and the panel binds it to the character with the geodata movement
+// one-click farm zone for the panel: the Area tool armed; the closed polygon saves itself and the
+// panel binds it to the character with the geodata movement. A nameless draft on the screen (areas
+// painted after «+ New») is NOT wiped - the zone rides into it; only a real named map starts fresh
 function startZoneFor(tag) {
-  if (!newMapPanel()) return false;
+  const draft = !fname || /^zone_/i.test(fname);
+  if (!draft && !newMapPanel()) return false;
   zoneForTag = String(tag || '').replace(/[^A-Za-z0-9_-]/g, '_');
   fname = 'zone_' + zoneForTag;
   $('fileName').textContent = 'drawn zone (unsaved)';
-  $('cell').value = 40;
+  if (!grid) $('cell').value = 40;         // a draft already painted keeps its cell
   cfg.geo = '1';                           // a farm zone IS the geo mode: the map says so itself (K geo)
   if (!cv0('geo_slope')) cfg.geo_slope = '40';
   geoModeUi();
