@@ -65,6 +65,10 @@
   #charList, #winList { display: grid; gap: 3px; padding: 0 0 10px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
   #charList .none, #winList .none { color: var(--dim); font-size: 11.5px; padding: 4px 10px 8px; line-height: 1.5; }
   .wact { padding: 2px 8px; font-size: 11px; border-radius: 7px; flex: none; }
+  .cp { cursor: copy; border-radius: 5px; padding: 1px 4px; margin: -1px -4px; word-break: break-all; }
+  .cp:hover { background: rgba(65, 214, 165, .14); color: var(--ok); }
+  .cp.done { background: rgba(65, 214, 165, .3); }
+  #wayBox .wcard { width: min(980px, 95vw); max-height: 90vh; }
   .wact.go { color: var(--ok); border-color: rgba(65, 214, 165, .4); }
   .wact.go:hover { background: rgba(65, 214, 165, .12); border-color: var(--ok); }
   .wact.halt { color: var(--warn); border-color: rgba(255, 191, 90, .35); }
@@ -673,9 +677,9 @@
         <button id="sniffStart" title="load sniffer.txt into the window of this character: click teleports / buffers in the game, every bypass lands below">Start sniffer</button>
         <button id="sniffBack" class="ghost" title="load pve.txt back into the window (the farm comes up paused: press Start after)">Back to farm</button></div>
       <div class="card" style="flex:1; display:flex; flex-direction:column; min-height:0">
-        <h3>Caught bypasses <span class="sub">the last 15, newest first · with the NPC next to you and where you stood — ready for the way back</span></h3>
+        <h3>Caught bypasses <span class="sub">the last 15, newest first · click a value to copy it · the same list sits in the way editor (Map → Way → ✎)</span></h3>
         <div class="scroll" style="flex:1">
-          <table class="mobs"><thead><tr><th style="width:70px">Time</th><th style="width:220px">NPC next to me</th><th>Bypass</th><th style="width:300px"></th></tr></thead><tbody id="bpBody"></tbody></table>
+          <table class="mobs"><thead><tr><th style="width:70px">Time</th><th style="width:90px">NPC ID</th><th style="width:190px">Stood at (x y z)</th><th>Bypass</th></tr></thead><tbody id="bpBody"></tbody></table>
           <div class="empty" id="bpEmpty">Nothing caught yet. pve.txt must be running on the character (restart it after today's update), then click a teleport / a Community Board button in the game</div>
         </div>
       </div>
@@ -704,6 +708,11 @@
     <div class="row" style="margin-top:6px"><button id="hopAdd" class="ghost" title="one more hop after the landing: walk to its point, talk to its NPC (0 = none) and send its bypass - a PvE-zone teleporter, a second gatekeeper... The hops run in order; a hop with no bypass is just the walk">+ add a hop</button></div>
     <label class="ck" style="margin-top:6px" title="standing where one of the hops' NPC is already in sight: the way goes on right from that hop - no Aden. Off = always the full way through Aden"><input type="checkbox" id="wayResume"> continue from a hop in sight (no Aden)</label>
     <div class="row" style="margin-top:12px"><button id="waySave" class="primary">Save as…</button><span class="hint">into ways.pve, and set for the active map</span></div>
+    <h3 style="margin-top:16px">Caught bypasses <span class="sub">click a value — it is copied; paste it into a field above</span><span class="sp"></span><button id="waySniff" title="load sniffer.txt into the window of this character: click the teleports in the game, every bypass lands here">Start sniffer</button><button id="waySniffBack" class="ghost" title="load pve.txt back into the window (the farm comes up paused)">Back to farm</button></h3>
+    <div style="max-height:300px; overflow:auto; border:1px solid var(--line); border-radius:10px">
+      <table class="mobs"><thead><tr><th style="width:70px">Time</th><th style="width:90px">NPC ID</th><th style="width:190px">Stood at (x y z)</th><th>Bypass</th></tr></thead><tbody id="bpBodyWay"></tbody></table>
+      <div class="empty" id="bpEmptyWay">Nothing caught yet — Start sniffer, then click a teleport / a Community Board button in the game</div>
+    </div>
   </div>
 </div>
 
@@ -1772,6 +1781,7 @@ async function renderWaySel() {
     wayDraftReload();
     $('wayBoxName').textContent = mapKWay.way || (cfg.grid ? 'the map\'s own (unnamed)' : 'new');
     $('wayBox').classList.add('show');
+    bpAt = 0; pollBypasses();
   };
   wayDraftReload();
 }
@@ -2646,7 +2656,7 @@ function copyText(t) {
 // catches land in cfg\bypasses.pve, polled while the Tools page is open
 let bpList = [], bpAt = 0;
 async function pollBypasses() {
-  if (page !== 'tools' || Date.now() - bpAt < 1500) return;
+  if ((page !== 'tools' && !$('wayBox').classList.contains('show')) || Date.now() - bpAt < 1500) return;
   bpAt = Date.now();
   try {
     const r = await apiGet('/api/file?name=bypasses.pve');
@@ -2668,22 +2678,29 @@ async function sniffCmd(action) {
     toast(action === 'sniff' ? 'The sniffer loads into the window (a few seconds) — click teleports in the game' : 'pve.txt loads back — Start the farm when it is up');
   } catch (e) { toast('Not sent: ' + e.message); }
 }
+// a value of the sniffer list: a click copies exactly it (and blinks)
+function cpCell(text, title) {
+  const s = el('span', { class: 'mono cp', title: (title ? title + ' — ' : '') + 'click to copy', text });
+  s.onclick = () => { copyText(text); s.classList.add('done'); setTimeout(() => s.classList.remove('done'), 500); };
+  return s;
+}
+// the caught bypasses, the same rows on the Tools page and in the way editor: the NPC id, where we
+// stood, the bypass - no names, no "send it there" buttons: copy a value, paste it where it goes
 function renderTools() {
-  const list = bpList, tb = $('bpBody');
-  const sig = JSON.stringify(list);
-  if (tb.dataset.sig === sig) return;
-  tb.dataset.sig = sig;
-  tb.textContent = '';
-  $('bpEmpty').hidden = list.length > 0;
-  for (const b of list) {
-    tb.append(el('tr', null,
-      el('td', { class: 'muted mono', text: b.t }),
-      el('td', null, b.npc ? el('span', null, el('b', { text: b.name || ('#' + b.npc) }), el('small', { class: 'dim', text: '  ' + b.npc })) : el('span', { class: 'dim', text: '—' })),
-      el('td', null, el('span', { class: 'mono', style: 'word-break:break-all; cursor:copy', title: 'click to copy', text: b.bp, onclick: () => copyText(b.bp) })),
-      el('td', null, el('div', { class: 'row', style: 'gap:4px; flex-wrap:nowrap' },
-        el('button', { class: 'wact', text: '→ teleport', title: 'into the way draft as the teleport bypass (page Map → Way → Save as…)', onclick: () => { wayDraft.tp = b.bp; renderWayFields(); toast('Teleport in the way draft — Map → Way → Save as…'); } }),
-        el('button', { class: 'wact', text: '→ hop', title: 'into the way draft as a hop: this NPC (' + (b.name || b.npc) + '), this spot, this bypass', onclick: () => { if (wayDraft.hops.length >= 15) { toast('Up to 15 hops'); return; } wayDraft.hops.push({ npc: b.npc, point: b.x + ' ' + b.y + ' ' + b.z, bp: b.bp }); toast('Hop in the way draft — Map → Way → Save as…'); } }),
-        el('button', { class: 'wact', text: '→ buffer', title: 'append to the buffer bypasses (page Buffs & shop)', onclick: () => { cfg.rebuff_bypass.push(b.bp); scheduleSave(); toast('Added to the buffer bypasses'); } })))));
+  const list = bpList, sig = JSON.stringify(list);
+  for (const [bid, eid] of [['bpBody', 'bpEmpty'], ['bpBodyWay', 'bpEmptyWay']]) {
+    const tb = $(bid);
+    if (!tb || tb.dataset.sig === sig) continue;
+    tb.dataset.sig = sig;
+    tb.textContent = '';
+    $(eid).hidden = list.length > 0;
+    for (const b of list) {
+      tb.append(el('tr', null,
+        el('td', { class: 'muted mono', text: b.t }),
+        el('td', null, b.npc ? cpCell(String(b.npc), b.name || '') : el('span', { class: 'dim', text: '—' })),
+        el('td', null, (b.x || b.y) ? cpCell(b.x + ' ' + b.y + ' ' + b.z, 'where the character stood') : el('span', { class: 'dim', text: '—' })),
+        el('td', null, cpCell(b.bp, ''))));
+    }
   }
 }
 
@@ -2712,6 +2729,8 @@ setInterval(pollWindows, 2000);
 setInterval(pollBypasses, 1600);
 $('sniffStart').onclick = () => sniffCmd('sniff');
 $('sniffBack').onclick = () => sniffCmd('start');
+$('waySniff').onclick = () => sniffCmd('sniff');
+$('waySniffBack').onclick = () => sniffCmd('start');
 window.addEventListener('beforeunload', () => flushAll());
 </script>
 </body>
