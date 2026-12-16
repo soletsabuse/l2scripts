@@ -2306,6 +2306,7 @@ function newMapPanel() {
   if (cfgDirty && !confirm('The map on the screen has unsaved changes. Start a new one anyway?')) return false;
   snapshot();
   zone = null; strokes = []; seeds = []; grid = null; rooms = []; spots = []; safe = null; unodes = []; bans = []; rails = []; railDraw = null;
+  fareas = []; fareaDraw = null; fareaDrag = null; selFarea = -1; areaDraw = null;
   cfg = {}; cfgExtra = []; graph = null; gridImg = null; route = { a: null, b: null, path: null }; fname = ''; curSrc = '';
   setClean(); $('fileName').textContent = 'new map'; roomsUi();
   $('info').innerHTML = 'A new map: paint <b>Walk</b> cells with the brush, or turn on <b>Paint my run</b> and run round the spot by hand. Then <b>Rebuild</b> and <b>Save</b>.';

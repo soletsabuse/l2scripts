@@ -286,13 +286,6 @@
   #mapMain { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   #mapFrame { flex: 1; border: 0; min-width: 0; min-height: 0; background: #0a0d12; }
   /* the active map: which one, in the bot, in the editor */
-  #mapBar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 12.5px; }
-  #mapBar .mname { font-size: 13.5px; }
-  #mapBar .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 99px; border: 1px solid var(--line2); background: var(--panel2); color: var(--muted); }
-  #mapBar .chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-  #mapBar .chip.ok { color: var(--ok); border-color: rgba(77, 212, 172, .35); }
-  #mapBar .chip.warn { color: var(--warn); border-color: rgba(255, 191, 90, .35); }
-  #mapBar .chip.bad { color: var(--bad); border-color: rgba(255, 107, 122, .35); }
   .mapstat { font-size: 12px; padding: 6px 9px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line); }
 
   /* ===== log ===== */
@@ -523,7 +516,7 @@
         <div class="sec" style="border-bottom:0; padding-bottom:4px"><h4>Maps <span class="sp"></span><button id="mapNew" class="ghost" title="A new empty map in the editor">+ New</button><button id="mapOpenOld" class="ghost" title="Open an old map (Library\Nav), a bot zone or a run in the editor">Open…</button></h4></div>
         <div id="mapList"></div>
       </div>
-      <div id="mapMain"><div id="mapBar"></div><iframe id="mapFrame" title="Map editor"></iframe></div>
+      <div id="mapMain"><iframe id="mapFrame" title="Map editor"></iframe></div>
     </section>
 
     <!-- ===== buffs & shop ===== -->
@@ -612,8 +605,9 @@
         <div class="card">
           <h3>Players &amp; chat</h3>
           <div class="f"><label>Alert: a player closer than</label><div class="row"><input type="number" data-k="player_alert" min="0" step="100"><span class="muted">0 = off</span></div></div>
-          <div class="f"><label>Private message</label><label class="ck"><input type="checkbox" data-k="pm_alert"> alert on every incoming PM (sound, blink)</label></div>
-          <div class="f"><label>White chat closer than</label><div class="row"><input type="number" data-k="chat_alert" min="0" max="10000" step="100" style="width:80px"><span class="muted">units · 0 = off</span></div><div class="h">a stranger wrote in the general chat within this range (party and NPC lines stay silent); works on pause and on the way too</div></div>
+          <div class="f"><label>Private message</label><label class="ck"><input type="checkbox" data-k="pm_alert"> alert on every incoming PM (sound, blink)</label><div class="h">announces dressed as a PM stay silent: an url, a sender no player could be, or the same line again within 20 min</div></div>
+          <div class="f"><label>White chat closer than</label><div class="row"><input type="number" data-k="chat_alert" min="0" max="10000" step="100" style="width:80px"><span class="muted">units · 0 = off</span></div><div class="h">a VISIBLE stranger wrote in the general chat within this range while the bot stands on the farm (party, NPC and unseen senders stay silent)</div></div>
+          <div class="f"><label>Party-chat log</label><label class="ck"><input type="checkbox" data-k="party_log"> the flow narrates itself into the party chat (only this window sees it)</label><div class="h">state changes, area/spot/town moves, ctl commands and the alerts - as green party lines in the game</div></div>
           <div class="f"><label>Never alert / answer</label><div class="row"><div id="friendList" class="mapstat" style="flex:1; min-height:30px; cursor:pointer" title="double click to edit"></div><button id="friendEdit" class="icon" title="edit the list: pick the players around, or type any nick">✎</button></div><div class="h">one GLOBAL list for all characters (friends.pve): these nicks never raise the player / chat alerts and are never answered in PvP</div></div>
         </div>
         <div class="card">
@@ -736,7 +730,7 @@ async function apiJson(u) { return (await apiGet(u)).json(); }
 // ===== the settings model (<char>.pve) =====
 const DEF = { run: '0', run_id: '', grid: '', grid_ver: '', spam_ms: 100, target_range: 900, see_first: 1, map_hunt: 1, aggro_range: 900, height: 400, radius: 900,
   pick: 'hp', onus_first: 1, switch: 1, skip_champ: 1, champ_hp: 100000, roam: 1, roam_wait: '3000 5000', auto_attack: 1,
-  rebuff_id: 0, rebuff_left: 600, rebuff_hold: 30, player_alert: 0, champ_alert: 1, pm_alert: 1, chat_alert: 1500, pvp: 0, pvp_delay: '700 1500',
+  rebuff_id: 0, rebuff_left: 600, rebuff_hold: 30, player_alert: 0, champ_alert: 1, pm_alert: 1, chat_alert: 1500, party_log: 1, pvp: 0, pvp_delay: '700 1500',
   profile: '', weapon: 0, death: 'wait', debug: 0,
   human: 1, h_clicks: 1, h_piece: '350 800', h_side: 15, h_stop: '120 300', h_closer: '100 120', h_press: '0 120', h_pick: '400 1200', h_spawn: '2000 5000',
   afk: 1, afk_sit: 1, afk_every: '40 80', afk_for: '3 10',
@@ -1595,31 +1589,6 @@ function mapAutoOpen() {
   if (n.src() === 'own' && (n.name() + '.navgrid').toLowerCase() === cfg.grid.toLowerCase()) return;   // on the screen already
   n.open(cfg.grid, 'own').then(() => renderMapSide());
 }
-// the bar over the editor: the active map, whether the bot has it loaded, whether the editor shows it
-function renderMapBar() {
-  const bar = $('mapBar'); if (!bar) return; bar.textContent = '';
-  const n = nav(), s = ST(), mp = s && s.map, g = cfg.grid || '';
-  const chip = (cls, text) => el('span', { class: 'chip ' + cls }, el('span', { class: 'dot' }), text);
-  if (!g) {
-    bar.append(el('span', { class: 'muted', text: 'Active map' }), chip('warn', 'none - the bot farms in a circle round its start'),
-      el('span', { class: 'dim', text: 'pick one on the left in «Map of this character»' }));
-    return;
-  }
-  bar.append(el('span', { class: 'muted', text: 'Active map' }), el('b', { class: 'mname', text: /^zone_/i.test(g) ? 'drawn zone (unsaved — «Save as…» names it)' : g }));
-  if (!live()) bar.append(chip('', 'bot off - it loads the map when pve.txt runs'));
-  else if (mp && (mp.file || '').toLowerCase() === g.toLowerCase() && mp.ver === cfg.grid_ver)
-    bar.append(mp.ok ? chip('ok', 'loaded in the bot · ' + (mp.spots || 0) + ' farm spots' + (mp.safe ? ' · a safe point' : ''))
-      : chip('bad', 'the bot could not load it: ' + (mp.msg || '?')));
-  else bar.append(chip('warn', 'the bot is loading it…'));
-  const on = n && n.name() ? n.name() + '.navgrid' : '';
-  if (!n) bar.append(chip('', 'the editor is loading…'));
-  else if (n.src() === 'own' && on.toLowerCase() === g.toLowerCase())
-    bar.append(n.dirty() ? chip('warn', 'in the editor · unsaved changes (Save)') : chip('ok', 'in the editor'));
-  else {
-    bar.append(chip('warn', n.dirty() ? 'the editor shows unsaved changes of ' + (on || 'a new map') : on ? 'the editor shows ' + on + ', not the active map' : 'the editor shows no map'));
-    bar.append(el('button', { class: 'ghost', text: 'Show the active map', onclick: () => editMap(g) }));
-  }
-}
 function useMap(name) {
   if (/^geo_/i.test(name || '')) { toast('That is the bot\'s own geodata window, not a map — draw an Area and pick that'); return; }
   cfg.grid = name; cfg.grid_ver = String(Date.now()); scheduleSave(); renderMapSide(); renderTop(); toast(name ? charLabel(cur) + ' farms on ' + name : 'No map: farming in a circle round the start');
@@ -1830,7 +1799,6 @@ function renderMapSide() {
         el('button', { class: 'ghost', text: 'Edit', onclick: () => editMap(m.name) }))));
   }
   mapAutoOpen();
-  renderMapBar();
 }
 async function editMap(name) { const n = nav(); if (!n) { toast('The editor is loading…'); return; } await n.open(name, 'own'); renderMapSide(); }
 $('gridEdit').onclick = () => { if (cfg.grid) editMap(cfg.grid); };
@@ -2367,7 +2335,7 @@ function renderFlows() {
 // ===================== PRESETS (preset-<name>.pve / loc-<name>.pve / defaults.pve) =====================
 // a preset file holds a full settings snapshot; applying copies only its part over the character
 const LOC_KEYS = ['grid', 'grid_ver', 'town_wait', 'death', 'roam', 'roam_wait', 'radius', 'geo', 'geo_slope', 'flow'];
-const OWN_KEYS = ['run', 'run_id', 'profile', 'debug', 'h_focus', 'player_alert', 'champ_alert', 'pm_alert', 'chat_alert', 'preset'];   // never travel with a preset
+const OWN_KEYS = ['run', 'run_id', 'profile', 'debug', 'h_focus', 'player_alert', 'champ_alert', 'pm_alert', 'chat_alert', 'party_log', 'preset'];   // never travel with a preset
 const PRESET_KEYS = KEYS.filter(k => !LOC_KEYS.includes(k) && !OWN_KEYS.includes(k));
 const slug = s => String(s || '').trim().replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30);
 async function loadDefaults() {
