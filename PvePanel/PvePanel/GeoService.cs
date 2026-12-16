@@ -368,9 +368,10 @@ namespace PvePanel
                     corr = new bool[w * h];
                     // the plain BFS path scrapes every corner (the wave hugs the walls) and the
                     // character snagged on them - half the Aden round trips came from that. A
-                    // clearance map (cells to the nearest wall, capped at 3) + a Dijkstra that pays
-                    // for wall-hugging makes the corridor round the corners WIDE where there is room
-                    var clr = new byte[w * h];          // 1 = at a wall, 2, 3; 0 = roomy (4+)
+                    // clearance map (cells to the nearest wall, capped at 6 = ~96 units) + a
+                    // Dijkstra that pays dearly for wall-hugging makes the corridor round the
+                    // corners WIDE where there is room
+                    var clr = new byte[w * h];          // 1 = at a wall .. 6; 0 = roomy (7+)
                     var cq = new int[w * h];
                     int cqt = 0;
                     for (int k = 0; k < qt; k++)
@@ -388,7 +389,7 @@ namespace PvePanel
                     for (int cqh2 = 0; cqh2 < cqt; cqh2++)
                     {
                         int i = cq[cqh2];
-                        if (clr[i] >= 3) continue;
+                        if (clr[i] >= 6) continue;
                         int cy2 = i / w, cx2 = i - cy2 * w;
                         for (int d = 0; d < 4; d++)
                         {
@@ -418,7 +419,8 @@ namespace PvePanel
                             int j = ny2 * w + nx2;
                             if (!seen[j] || thin[j]) continue;
                             if (Math.Abs(hgt[j] - ch2) > StepUp) continue;
-                            int nd = di + 10 + (clr[j] == 1 ? 50 : clr[j] == 2 ? 20 : clr[j] == 3 ? 6 : 0);
+                            int nd = di + 10 + (clr[j] == 1 ? 120 : clr[j] == 2 ? 70 : clr[j] == 3 ? 40 :
+                                clr[j] == 4 ? 20 : clr[j] == 5 ? 9 : clr[j] == 6 ? 3 : 0);
                             if (nd < dst2[j]) { dst2[j] = nd; par2[j] = i; pq.Enqueue(j, nd); }
                         }
                     }
