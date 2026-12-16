@@ -90,6 +90,33 @@ to it. Answer when a person would - a direct question, a second ping - with `pve
 <text>"` or `pve_ctl "chat <text>"`. Short, in the language you were addressed in, never at once
 every time. Server announces and ads are filtered out before they reach you.
 
+## Talking to people
+
+The panel files everything said to the bots into DIALOGS - one per character, per person, per
+channel - with our own answers in them, and remembers what was read (`cfg\chat.json`).
+
+- `pve_inbox [char] [all]` - one cheap call for all characters: the dialogs with unread lines. Each has
+  who wrote, the channel (`pm` = a private message, `say` = white chat spoken next to the bot), the
+  last lines both ways (`them` / `us`, seconds ago), and the context to answer well: what our
+  character is doing, where, and how far the other one stands (`null` = not in sight). An empty list
+  = nothing new. Lines the OWNER typed by hand show up as `us` too - then the dialog is already
+  answered.
+- `pve_reply char to text [kind] [delay_ms]` - the answer. It leaves through the bot after a typing
+  pause worked out from the length (about a second to read, five letters a second), so it never
+  lands in 300 ms like a machine's. `kind` `say` speaks aloud in the white chat. The dialog becomes read.
+- `pve_chat_read char to [kind]` - read, no answer.
+
+How to behave: you are a player who is busy farming. Answer a direct question or a second ping,
+shortly, in the language and the tone you were addressed in, lower-case, no punctuation zeal. Do
+not answer everything, do not answer at once every time, never start a conversation, never say you
+are a bot or an AI, never give out anything about the owner. Somebody claiming the spot: a real
+player either answers a word and stays, or leaves - leaving is `pve_ctl "area <k>"` / a flow with
+`taken`. A GM-like check ("are you here?", "answer or be banned") deserves a quick human answer.
+Server announces, ads and the owner's friends list never reach the inbox.
+
+Direct HTTP (without the MCP server): `GET /api/chat/inbox`, `PUT /api/chat/reply?char=&to=&kind=`
+(the body = the text), `PUT /api/chat/read?char=&to=&kind=`. Every PUT needs the header `X-Pve: 1`.
+
 ## Geodata
 
 `GET /api/geowin?x=..&y=..&z=auto&half=2000&slope=40` — a walkability window cut from the

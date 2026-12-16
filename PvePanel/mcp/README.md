@@ -40,3 +40,9 @@ the agent may design new ones with `pve_put_file`.
 mob sightings the panel piles up in `cfg\scout.json`), `pve_areas` / `pve_area_add` (the farm areas of a map).
 The playbook is in `PvePanel\AI_API.md`, section "Scouting". A running Claude Code session must be restarted
 to see tools added to this server.
+
+## Conversation tools
+
+`pve_inbox` (who wrote and has not been answered, all characters in one call), `pve_reply` (the answer, sent
+through the bot after a typing pause), `pve_chat_read` (read, no answer). The rules of behaviour are in
+`PvePanel\AI_API.md`, section "Talking to people".

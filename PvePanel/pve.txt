@@ -493,7 +493,12 @@ var
   CtlQSeq, CtlQCmd: array[0..7] of string;  // commands waiting their turn (two sent back to back both run)
   CtlQN: integer;
   ScoutTogAt: cardinal;
+  OutAt: array[0..3] of cardinal;           // lines waiting to be said (a person types before he answers)
+  OutKind: array[0..3] of integer;          // 0 a private message, 1 the white chat
+  OutNick, OutText: array[0..3] of string;
+  OutN: integer;
   PmAt: array[0..4] of cardinal;
+  PmOut: array[0..4] of boolean;            // the line is OURS (to PmFrom), not theirs
   PmLogN: integer;
   // the state's overrides ("as the settings" when unset) - the do= lines fill them on enter
   FlowFarm: string;
@@ -593,6 +598,15 @@ begin
     if Ch = '"' then result := result + '\"'
     else if Ch = '\' then result := result + '\\'
     else if c < 32 then result := result + ' '
+    else if c > 126 then begin
+      // past ASCII: as a \uXXXX escape. The file is written in the system's ANSI page - on a
+      // non-Russian Windows every Cyrillic letter came out of it as "?". A letter typed in a
+      // 1251 script file sits at 192..255: its real code first
+      if (c >= 192) and (c <= 255) then c := $0410 + c - 192
+      else if c = 168 then c := $0401
+      else if c = 184 then c := $0451;
+      result := result + '\u' + IntToHex(c, 4);
+    end
     else result := result + Ch;
   end;
   result := result + '"';
@@ -2172,8 +2186,8 @@ begin
   for i := i0 to PmLogN - 1 do begin
     j := i mod 5;
     if result <> '' then result := result + ',';
-    result := result + '{"from": ' + JStr(PmFrom[j]) + ', "text": ' + JStr(PmText[j]) +
-      ', "ago_s": ' + IntToStr((GetTickCount - PmAt[j]) div 1000) + '}';
+    result := result + '{"n": ' + IntToStr(i) + ', "from": ' + JStr(PmFrom[j]) + ', "text": ' + JStr(PmText[j]) +
+      ', "out": ' + JBool(PmOut[j]) + ', "ago_s": ' + IntToStr((GetTickCount - PmAt[j]) div 1000) + '}';
   end;
   result := '[' + result + ']';
 end;
@@ -2188,7 +2202,7 @@ begin
   for i := i0 to SayN - 1 do begin
     j := i mod 8;
     if result <> '' then result := result + ',';
-    result := result + '{"from": ' + JStr(SayFrom[j]) + ', "text": ' + JStr(SayText[j]) + ', "dist": ' + IntToStr(SayDist[j]) +
+    result := result + '{"n": ' + IntToStr(i) + ', "from": ' + JStr(SayFrom[j]) + ', "text": ' + JStr(SayText[j]) + ', "dist": ' + IntToStr(SayDist[j]) +
       ', "ago_s": ' + IntToStr((GetTickCount - SayAt[j]) div 1000) + '}';
   end;
   result := '[' + result + ']';
@@ -2309,14 +2323,13 @@ var i, i0, Cnt, Dist: integer;
   Me, Snd, Txt: string;
   Farm: boolean;
 begin
-  if (not CfPmAlert) and (CfChatAlert <= 0) then exit;
   if GetTickCount - LastChatCheck < 700 then exit;
   LastChatCheck := GetTickCount;
   Me := User.Name;
   // NEW lines sit at the END of the history: the counters walk by INDEX (an object OID is no
   // clock - "bigger OID = newer" silently ate half the messages). -1 = the first look: the
   // backlog from before the start is skipped as the baseline
-  if CfPmAlert then begin
+  begin
     Cnt := History.Count(mtPrivate);
     if (EvPmCount < 0) or (Cnt < EvPmCount) then EvPmCount := Cnt;
     while EvPmCount < Cnt do begin
@@ -2326,6 +2339,16 @@ begin
       M := History.GetMessage(i, mtPrivate);
       Snd := Copy(M.Sender, 1, 60);        // deep copies at once: a history string dies with its line
       Txt := Copy(M.Text, 1, 220);
+      // what WE wrote (by hand or through the controller) comes back as a line from "->Nick":
+      // it is kept for the dialog as ours - no alert, no flow "pm" (the bot fired on its own words)
+      if Copy(Snd, 1, 2) = '->' then begin
+        PmFrom[PmLogN mod 5] := Trim(Copy(Snd, 3, 60));
+        PmText[PmLogN mod 5] := Txt;
+        PmAt[PmLogN mod 5] := GetTickCount;
+        PmOut[PmLogN mod 5] := true;
+        Inc(PmLogN);
+        continue;
+      end;
       if Snd <> Me then begin
         if IsNoAlert(Snd) then continue;           // a friend / the muted list
         if ChatLooksFake(Snd, Txt) then continue;  // an announce in purple clothes: no alert, no flow "pm"
@@ -2333,8 +2356,11 @@ begin
         PmFrom[PmLogN mod 5] := Snd;               // the AI's inbox (the state json "pms")
         PmText[PmLogN mod 5] := Txt;
         PmAt[PmLogN mod 5] := GetTickCount;
+        PmOut[PmLogN mod 5] := false;
         Inc(PmLogN);
-        Alert('[PM]', Snd + ': ' + Txt, PM_SOUND);
+        // the alert switch decides the noise only: the message is kept for the controller either way
+        if CfPmAlert then Alert('[PM]', Snd + ': ' + Txt, PM_SOUND)
+        else Say('[PM]', Snd + ': ' + Txt, 0);
       end;
     end;
   end;
@@ -2345,7 +2371,9 @@ begin
   else if MapOk then Farm := NavGridFree(User.X, User.Y);
   // a town crowd: the white chat is a firehose and the sender scan walks hundreds of volatile
   // names - the whole white-chat alert stands down there (the PM alert above keeps working)
-  if (CfChatAlert > 0) and Farm and (CharList.Count <= 80) then begin
+  i0 := CfChatAlert;                         // the hearing range: the alert's own, 1500 when the alert is off
+  if i0 <= 0 then i0 := 1500;
+  if Farm and (CharList.Count <= 80) then begin
     Cnt := History.Count(mtAll);
     if (EvChatCount < 0) or (Cnt < EvChatCount) then EvChatCount := Cnt;
     if Cnt - EvChatCount > 30 then EvChatCount := Cnt - 30;   // only the fresh tail
@@ -2361,13 +2389,14 @@ begin
       Dist := ChatSenderDist(Snd);
       // -2 a party member / an NPC line; -1 the sender is NOT in sight - not "someone near us"
       // (that is how the announces dressed as white chat came knocking)
-      if (Dist < 0) or (Dist > CfChatAlert) then continue;
+      if (Dist < 0) or (Dist > i0) then continue;
       SayFrom[SayN mod 8] := Snd;                 // the AI's ears (the state json "says")
       SayText[SayN mod 8] := Txt;
       SayAt[SayN mod 8] := GetTickCount;
       SayDist[SayN mod 8] := Dist;
       Inc(SayN);
-      Alert('[Chat]', Snd + ' (' + IntToStr(Dist) + '): ' + Txt, CHAT_SOUND);
+      if CfChatAlert > 0 then Alert('[Chat]', Snd + ' (' + IntToStr(Dist) + '): ' + Txt, CHAT_SOUND)
+      else Say('[Chat]', Snd + ' (' + IntToStr(Dist) + '): ' + Txt, 0);
     end;
   end;
 end;
@@ -3287,6 +3316,82 @@ end;
 
 // an outside controller / the AI: cfg\<tag>.cmd = "<seq>|<command>", one line, done once per seq;
 // the answer lands in the state json ("ctl"). The command itself runs in FlowCtl (the farm's turn)
+// ---- our own voice: a line is said after its typing pause (nobody answers in a third of a second) ----
+procedure OutTick();
+var i, j: integer;
+begin
+  i := 0;
+  while i < OutN do begin
+    if GetTickCount >= OutAt[i] then begin
+      // Say2 (49) on this server: text, chat type, then the target for a private message
+      if OutKind[i] = 0 then begin
+        Engine.SendToServer('49' + GcHexS(OutText[i]) + GcHexD(2) + GcHexS(OutNick[i]));
+        Say('[Ctl]', 'tell ' + OutNick[i] + ': ' + OutText[i], 0);
+      end else begin
+        Engine.SendToServer('49' + GcHexS(OutText[i]) + GcHexD(0));
+        Say('[Ctl]', 'chat: ' + OutText[i], 0);
+      end;
+      for j := i + 1 to OutN - 1 do begin
+        OutAt[j - 1] := OutAt[j];
+        OutKind[j - 1] := OutKind[j];
+        OutNick[j - 1] := OutNick[j];
+        OutText[j - 1] := OutText[j];
+      end;
+      Dec(OutN);
+    end else Inc(i);
+  end;
+end;
+
+// a chat command of the controller is taken at once, the farm tick is not needed: a paused bot
+// and a bot on a long walk answer too. tell <nick> <text> | chat <text> | telld <ms> <nick> <text>
+// | chatd <ms> <text> (the d ones wait the typing pause). True = it was a chat command
+function CtlChat(Cmd: string): boolean;
+var W, A, Nick, Txt: string;
+  Ms: integer;
+begin
+  result := true;
+  W := LowerCase(Trim(Fld(Cmd, 0, ' ')));
+  A := Trim(Copy(Cmd, Length(W) + 2, Length(Cmd)));
+  Ms := 0;
+  if (W = 'telld') or (W = 'chatd') then begin
+    Ms := StrToIntDef(Trim(Fld(A, 0, ' ')), 0);
+    if Ms < 0 then Ms := 0;
+    if Ms > 60000 then Ms := 60000;
+    A := Trim(Copy(A, Length(Fld(A, 0, ' ')) + 2, Length(A)));
+  end;
+  if (W = 'tell') or (W = 'telld') then begin
+    Nick := Trim(Fld(A, 0, ' '));
+    Txt := Trim(Copy(A, Length(Nick) + 2, Length(A)));
+    if (Nick = '') or (Txt = '') or (OutN >= 4) then begin
+      CtlOk := false;
+      CtlMsg := 'not said: tell <nick> <text> (or 4 lines wait already)';
+      exit;
+    end;
+    OutKind[OutN] := 0;
+    OutNick[OutN] := Nick;
+    OutText[OutN] := Copy(Txt, 1, 200);
+    OutAt[OutN] := GetTickCount + cardinal(Ms);
+    Inc(OutN);
+    CtlOk := true;
+    CtlMsg := 'a message to ' + Nick + ' goes in ' + IntToStr(Ms) + ' ms';
+  end
+  else if (W = 'chat') or (W = 'chatd') then begin
+    if (A = '') or (OutN >= 4) then begin
+      CtlOk := false;
+      CtlMsg := 'not said: chat <text> (or 4 lines wait already)';
+      exit;
+    end;
+    OutKind[OutN] := 1;
+    OutNick[OutN] := '';
+    OutText[OutN] := Copy(A, 1, 200);
+    OutAt[OutN] := GetTickCount + cardinal(Ms);
+    Inc(OutN);
+    CtlOk := true;
+    CtlMsg := 'a white-chat line goes in ' + IntToStr(Ms) + ' ms';
+  end
+  else result := false;
+end;
+
 procedure CtlTick();
 var L: TStringList;
   S, Sq: string;
@@ -3317,9 +3422,12 @@ begin
   // the head of the queue becomes THE pending command once the one before it was taken
   if (CtlPend = '') and (CtlQN > 0) then begin
     CtlSeq := CtlQSeq[0];
-    CtlPend := CtlQCmd[0];
-    CtlOk := false;
-    CtlMsg := 'pending';
+    S := CtlQCmd[0];
+    if not CtlChat(S) then begin              // talk is done right here; the rest waits for the farm tick
+      CtlPend := S;
+      CtlOk := false;
+      CtlMsg := 'pending';
+    end;
     for i := 1 to CtlQN - 1 do begin
       CtlQSeq[i - 1] := CtlQSeq[i];
       CtlQCmd[i - 1] := CtlQCmd[i];
@@ -3347,6 +3455,7 @@ begin
     Inc(SoftErr);
   end;
   CtlTick();                         // the outside controller's command file (run by the flow's tick)
+  OutTick();                         // our own lines, each after its typing pause
   JumpTick();                        // dragged / teleported from outside: re-plan from the new spot
   if GetTickCount - LiveAt >= LIVE_MS then begin
     LiveAt := GetTickCount;

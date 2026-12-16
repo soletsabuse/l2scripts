@@ -149,6 +149,40 @@ TOOLS = [
                                                            "char": {"type": "string"}}, "required": ["map", "k"]},
     },
     {
+        "name": "pve_inbox",
+        "description": ("Who wrote to our characters and has not been answered. One cheap call for ALL characters "
+                        "(or one with char): the dialogs with unread lines - who, the channel (pm = a private "
+                        "message, say = white chat spoken next to the bot), how many unread, the last lines both "
+                        "ways (them / us, how long ago), and the live context: what our character is doing, "
+                        "where, and how far the other one stands (null = not in sight). An empty list = nothing "
+                        "new. all = true shows the 20 freshest dialogs, read or not. Server announces, ads and "
+                        "the owner's friends never get here."),
+        "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}, "all": {"type": "boolean"}},
+                        "required": []},
+    },
+    {
+        "name": "pve_reply",
+        "description": ("Answer in a dialog. kind 'pm' sends a private message to 'to'; kind 'say' speaks in the "
+                        "white chat (everyone near hears it). The line goes out through the bot after a typing "
+                        "pause worked out from its length (about a second to read plus five letters a second) "
+                        "- pass delay_ms only to override it. The dialog is marked read. Keep it short, in the "
+                        "language you were addressed in, lower-case and casual like a player; never explain "
+                        "that you are a bot or an AI. Works while the bot is paused or on a long walk."),
+        "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}, "to": {"type": "string"},
+                                                           "text": {"type": "string"},
+                                                           "kind": {"type": "string", "enum": ["pm", "say"]},
+                                                           "delay_ms": {"type": "integer"}},
+                        "required": ["char", "to", "text"]},
+    },
+    {
+        "name": "pve_chat_read",
+        "description": ("Mark a dialog read WITHOUT answering - a person does not answer everything: spam, a line "
+                        "not meant for us, a conversation that has ended."),
+        "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}, "to": {"type": "string"},
+                                                           "kind": {"type": "string", "enum": ["pm", "say"]}},
+                        "required": ["char", "to"]},
+    },
+    {
         "name": "pve_geo_window",
         "description": ("A walkability window cut from the PTS geodata around a point: rows of '.' (walk), "
                         "',' (seen only), '#' (wall). For route sanity checks. half <= 8000."),
@@ -273,6 +307,25 @@ def call(name, a):
             return http("PUT", q, "")
         except urllib.error.HTTPError as e:
             return "NOT REMOVED: " + e.read().decode("utf-8", "replace")
+    if name == "pve_inbox":
+        q = "/api/chat/inbox?x=1"
+        if a.get("char"):
+            q += "&char=" + urllib.parse.quote(a["char"])
+        if a.get("all"):
+            q += "&all=1"
+        return http("GET", q)
+    if name == "pve_reply":
+        q = "/api/chat/reply?char=%s&to=%s&kind=%s" % (urllib.parse.quote(a["char"]), urllib.parse.quote(a["to"]),
+                                                      a.get("kind", "pm"))
+        if a.get("delay_ms") is not None:
+            q += "&delay=%d" % int(a["delay_ms"])
+        try:
+            return http("PUT", q, a["text"])
+        except urllib.error.HTTPError as e:
+            return "NOT SENT: " + e.read().decode("utf-8", "replace")
+    if name == "pve_chat_read":
+        return http("PUT", "/api/chat/read?char=%s&to=%s&kind=%s" % (urllib.parse.quote(a["char"]),
+                                                                    urllib.parse.quote(a["to"]), a.get("kind", "pm")), "")
     if name == "pve_geo_window":
         q = "x=%d&y=%d&z=%s&half=%d&slope=40" % (a["x"], a["y"], str(a.get("z", "auto")), a.get("half", 2000))
         return http("GET", "/api/geowin?" + q)
@@ -290,6 +343,9 @@ def reply(rid, result=None, error=None):
 
 
 def main():
+    # JSON-RPC is UTF-8; a Windows console page (cp1252 here) would turn Cyrillic into garbage
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     for line in sys.stdin:
         line = line.strip()
         if not line:

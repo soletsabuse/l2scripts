@@ -188,8 +188,35 @@ namespace PvePanel
             }
         }
 
+        /// <summary>A command for a bot into its cfg\&lt;tag&gt;.cmd. The file is a short QUEUE: a command sent
+        /// right after another used to overwrite it before the bot looked. Lines younger than 5 s stay,
+        /// the new one goes under them with a seq strictly above the last. Written in windows-1251: the
+        /// script reads its files as ANSI (a UTF-8 Cyrillic line would arrive as garbage).</summary>
+        public static string QueueCmd(string tag, string cmd)
+        {
+            var cmdPath = Path.Combine(Paths.CfgDir, tag + ".cmd");
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), lastSeq = 0;
+            var keep = new List<string>();
+            try
+            {
+                if (File.Exists(cmdPath))
+                    foreach (var ln in Cp1251.GetString(File.ReadAllBytes(cmdPath)).Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        int bar = ln.IndexOf('|');
+                        if (bar <= 0 || !long.TryParse(ln.Substring(0, bar), out var os)) continue;
+                        if (os > lastSeq) lastSeq = os;
+                        if (nowMs - os < 5000) keep.Add(ln);
+                    }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            var seq = Math.Max(nowMs, lastSeq + 1).ToString();
+            keep.Add(seq + "|" + cmd);
+            WriteSwap(cmdPath, Cp1251.GetBytes(string.Join("\r\n", keep) + "\r\n"));
+            return seq;
+        }
+
         /// <summary>The bot's files: utf-8 if it is, else windows-1251.</summary>
-        static string DecodeText(byte[] b)
+        public static string DecodeText(byte[] b)
         {
             try { return new UTF8Encoding(false, true).GetString(b); }
             catch (DecoderFallbackException) { return Cp1251.GetString(b); }
@@ -493,6 +520,13 @@ namespace PvePanel
                     await Reply(s, 200, txt, "text/plain; charset=utf-8");
                     return;
                 }
+                case "/api/chat/inbox":
+                {
+                    // the dialogs with something unread (?all=1: the 20 freshest); ?char= narrows it
+                    var ic = q.TryGetValue("char", out var icv) && Regex.IsMatch(icv, @"^[A-Za-z0-9_-]{1,40}$") ? icv : "";
+                    await Reply(s, 200, ChatService.InboxJson(ic, q.TryGetValue("all", out var av) && av == "1"), "application/json; charset=utf-8");
+                    return;
+                }
                 case "/api/zones":
                 {
                     // the farm zones the bots' mob sightings add up to (within r of x y; no x y = all)
@@ -564,6 +598,27 @@ namespace PvePanel
                     await Reply(s, 200, "bye");
                     Quit();
                     return;
+                case "/api/chat/reply":
+                case "/api/chat/read":
+                {
+                    // reply: ?char=&to=&kind=pm|say[&delay=ms], the body = the text (it goes out through the
+                    // bot after a typing pause); read: ?char=&to=&kind= - the dialog is read, no answer
+                    var cc = q.TryGetValue("char", out var ccv) ? ccv : "";
+                    if (!Regex.IsMatch(cc, @"^[A-Za-z0-9_-]{1,40}$")) { await Reply(s, 400, "bad char"); return; }
+                    var cto = q.TryGetValue("to", out var ctv) ? ctv.Trim() : "";
+                    var ckind = q.TryGetValue("kind", out var ckv) ? ckv : "pm";
+                    if (path == "/api/chat/read")
+                    {
+                        await Reply(s, 200, "{\"ok\":" + (ChatService.MarkRead(cc, ckind, cto) ? "true" : "false") + "}", "application/json; charset=utf-8");
+                        return;
+                    }
+                    if (!File.Exists(Path.Combine(Paths.CfgDir, cc + ".pve"))) { await Reply(s, 404, "no such character"); return; }
+                    int cdelay = q.TryGetValue("delay", out var cdv) && int.TryParse(cdv, out var cdn) ? Math.Min(60000, Math.Max(0, cdn)) : -1;
+                    var cres = ChatService.Reply(cc, ckind, cto, Encoding.UTF8.GetString(body), cdelay, out var cerr);
+                    if (cres == "") { await Reply(s, 400, cerr); return; }
+                    await Reply(s, 200, cres, "application/json; charset=utf-8");
+                    return;
+                }
                 case "/api/area":
                 {
                     // a farm area into a map (made when missing): ?map=NAME.navgrid[&char=tag], body "z x y x y ..."
@@ -635,27 +690,8 @@ namespace PvePanel
                         await Reply(s, 200, "{\"ok\":true}", "application/json; charset=utf-8");
                         return;
                     }
-                    // the command file is a short QUEUE: a command sent right after another used to
-                    // overwrite it before the bot looked (the first one was lost). Lines younger than
-                    // 5 s stay, the new one goes under them with a seq strictly above the last
-                    var cmdPath = Path.Combine(Paths.CfgDir, tag + ".cmd");
-                    long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), lastSeq = 0;
-                    var keep = new List<string>();
-                    try
-                    {
-                        if (File.Exists(cmdPath))
-                            foreach (var ln in File.ReadAllLines(cmdPath))
-                            {
-                                int bar = ln.IndexOf('|');
-                                if (bar <= 0 || !long.TryParse(ln.Substring(0, bar), out var os)) continue;
-                                if (os > lastSeq) lastSeq = os;
-                                if (nowMs - os < 5000) keep.Add(ln);
-                            }
-                    }
-                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
-                    var seq = Math.Max(nowMs, lastSeq + 1).ToString();
-                    keep.Add(seq + "|" + cmd);
-                    try { WriteSwap(cmdPath, Encoding.UTF8.GetBytes(string.Join("\r\n", keep) + "\r\n")); }
+                    string seq;
+                    try { seq = QueueCmd(tag, cmd); }
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                     {
                         await Reply(s, 500, "not written: " + e.Message);
