@@ -488,6 +488,11 @@ var
   ScoutOn: boolean;                         // ctl scout 1: no farming - he goes where he is told and fights only what hits him
   CtlGoing: boolean;                        // a ctl "go" is walking: a newer command cuts it short
   CtlBased: boolean;                        // the command file was looked at once (what lay there before is no command)
+  RunInit: boolean;                         // SetDefaults ran once: the running state is not reset by a settings reload
+  CtlHiSeq: string;                         // the newest command seq taken into the queue
+  CtlQSeq, CtlQCmd: array[0..7] of string;  // commands waiting their turn (two sent back to back both run)
+  CtlQN: integer;
+  ScoutTogAt: cardinal;
   PmAt: array[0..4] of cardinal;
   PmLogN: integer;
   // the state's overrides ("as the settings" when unset) - the do= lines fill them on enter
@@ -1117,49 +1122,55 @@ begin
   CfHOffSolo := ',';
   CfHOffPack := ',';
   CfHOffRooms := ',';
-  EvPmCount := -1;
-  EvChatCount := -1;
-  EvChatReady := false;
-  LastChatCheck := 0;
-  FriendsRaw := '';
-  FriendsCsv := ',';
-  FriendsAt := 0;
-  PmCount := 0;
-  SoftErr := 0;
+  if not RunInit then begin                 // the chat / alert counters: once per start, not per settings save
+    EvPmCount := -1;
+    EvChatCount := -1;
+    EvChatReady := false;
+    LastChatCheck := 0;
+    FriendsRaw := '';
+    FriendsCsv := ',';
+    FriendsAt := 0;
+    PmCount := 0;
+    SoftErr := 0;
+  end;
   CfFlow := '';
-  FlowFile := '';
-  FlowRaw := '';
-  FlowName := '';
-  FlowStart := '';
-  FlowStN := 0;
-  FlowTrN := 0;
-  FlowCur := -1;
-  FlowEnterAt := 0;
-  FlowChkAt := 0;
-  FlowReadAt := 0;
-  FlowLastWhy := '';
-  FlowFarm := '';
-  FlowPause := false;
-  FlowCorner := -1;
-  FlowRoam := -1;
-  FlowSpot := -1;
-  FlowPullSize := 0;
-  FlowRadius := 0;
-  FlowAncX := 0;
-  FlowAncY := 0;
-  FlowTownGo := false;
-  FlowWentTown := false;
-  FlowLocName := '';
-  FlowArea := -1;
-  ArIdx := -1;
-  ArN := 0;
-  ArPtN := 0;
+  if not RunInit then begin                 // the flow's state and the loaded areas: a settings save must not restart the flow
+    FlowFile := '';
+    FlowRaw := '';
+    FlowName := '';
+    FlowStart := '';
+    FlowStN := 0;
+    FlowTrN := 0;
+    FlowCur := -1;
+    FlowEnterAt := 0;
+    FlowChkAt := 0;
+    FlowReadAt := 0;
+    FlowLastWhy := '';
+    FlowFarm := '';
+    FlowPause := false;
+    FlowCorner := -1;
+    FlowRoam := -1;
+    FlowSpot := -1;
+    FlowPullSize := 0;
+    FlowRadius := 0;
+    FlowAncX := 0;
+    FlowAncY := 0;
+    FlowTownGo := false;
+    FlowWentTown := false;
+    FlowLocName := '';
+    FlowArea := -1;
+    ArIdx := -1;
+    ArN := 0;
+    ArPtN := 0;
+  end;
   CfCorner := false;
-  CtlSeq := '';
-  CtlPend := '';
-  CtlMsg := '';
-  CtlOk := true;
-  CtlChkAt := 0;
+  if not RunInit then begin                 // the controller's command state: a settings save replayed the last command
+    CtlSeq := '';
+    CtlPend := '';
+    CtlMsg := '';
+    CtlOk := true;
+    CtlChkAt := 0;
+  end;
   CfPvp := false;
   CfDebug := false;
   CfRoamWaitMin := 3000;
@@ -1175,6 +1186,7 @@ begin
   RuN := 0;
   MpN := 0;
   SuN := 0;
+  RunInit := true;
 end;
 
 function CondCode(K: string): integer;
@@ -2861,6 +2873,7 @@ begin
   OldSlope := EffSlope();
   LoadCfg(L);
   FlowPresetName := '';                      // the character's own file is the profile again
+  FlowLocName := '';                         // ... and its own map: a flow's loc is applied again on its next entry
   L.Free;
   CfgReadAt := FormatDateTime('hh:nn:ss', Now);
   if (CfGrid <> OldGrid) or (CfGridVer <> OldVer) or (not MapTried) then begin
@@ -3277,30 +3290,42 @@ end;
 procedure CtlTick();
 var L: TStringList;
   S, Sq: string;
-  p: integer;
+  p, i: integer;
 begin
-  if (CtlChkAt <> 0) and (GetTickCount - CtlChkAt < 1000) then exit;
+  if (CtlChkAt <> 0) and (GetTickCount - CtlChkAt < 400) then exit;
   CtlChkAt := GetTickCount;
   L := TStringList.Create;
-  if ReadText(Script.Path + 'cfg\' + Tag + '.cmd', L) and (L.Count > 0) then begin
-    S := Trim(L[0]);
-    p := Pos('|', S);
-    if p > 1 then begin
+  if ReadText(Script.Path + 'cfg\' + Tag + '.cmd', L) then
+    for i := 0 to L.Count - 1 do begin
+      S := Trim(L[i]);
+      p := Pos('|', S);
+      if p <= 1 then continue;
       Sq := Copy(S, 1, p - 1);
-      if not CtlBased then begin               // the file left from before this start: seen, never run
-        CtlBased := true;
-        CtlSeq := Sq;
-      end
-      else if Sq <> CtlSeq then begin
-        CtlSeq := Sq;
-        CtlPend := Trim(Copy(S, p + 1, Length(S)));
-        CtlOk := false;
-        CtlMsg := 'pending';
+      // the seq is unix ms (13 digits): a string compare orders them. What lay in the file before
+      // this start is only looked at; every newer line waits its turn in the queue
+      if (Length(Sq) = Length(CtlHiSeq)) and (Sq <= CtlHiSeq) then continue;
+      CtlHiSeq := Sq;
+      if not CtlBased then continue;
+      if CtlQN < 8 then begin
+        CtlQSeq[CtlQN] := Sq;
+        CtlQCmd[CtlQN] := Trim(Copy(S, p + 1, Length(S)));
+        Inc(CtlQN);
       end;
     end;
-  end;
   CtlBased := true;
   L.Free;
+  // the head of the queue becomes THE pending command once the one before it was taken
+  if (CtlPend = '') and (CtlQN > 0) then begin
+    CtlSeq := CtlQSeq[0];
+    CtlPend := CtlQCmd[0];
+    CtlOk := false;
+    CtlMsg := 'pending';
+    for i := 1 to CtlQN - 1 do begin
+      CtlQSeq[i - 1] := CtlQSeq[i];
+      CtlQCmd[i - 1] := CtlQCmd[i];
+    end;
+    Dec(CtlQN);
+  end;
 end;
 
 // the settings, the live file, the state, the debug log - every loop, the blocking runs too
@@ -6867,6 +6892,15 @@ begin
     end;
   end;
   if ScoutOn and (not AnyOnUs()) then begin
+    // a toggle the last fight left on keeps eating HP / MP while we stand and wait: off
+    if GetTickCount - ScoutTogAt > 2500 then
+      for r := 0 to RuN - 1 do
+        if RuOn[r] and RuToggle[r] and (RuTgt[r] = TG_SELF) and BuffOn(RuID[r]) then begin
+          Engine.DUseSkill(RuID[r], false, false);
+          ScoutTogAt := GetTickCount;
+          Dbg('[Scout]', RuName[r] + ' off while waiting');
+          break;
+        end;
     Phase := 'scout';
     What := 'scouting: waiting for the controller (ctl go x y z)';
     exit;

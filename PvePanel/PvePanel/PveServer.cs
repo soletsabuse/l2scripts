@@ -629,8 +629,27 @@ namespace PvePanel
                         await Reply(s, 200, "{\"ok\":true}", "application/json; charset=utf-8");
                         return;
                     }
-                    var seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
-                    try { WriteSwap(Path.Combine(Paths.CfgDir, tag + ".cmd"), Encoding.UTF8.GetBytes(seq + "|" + cmd + "\r\n")); }
+                    // the command file is a short QUEUE: a command sent right after another used to
+                    // overwrite it before the bot looked (the first one was lost). Lines younger than
+                    // 5 s stay, the new one goes under them with a seq strictly above the last
+                    var cmdPath = Path.Combine(Paths.CfgDir, tag + ".cmd");
+                    long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), lastSeq = 0;
+                    var keep = new List<string>();
+                    try
+                    {
+                        if (File.Exists(cmdPath))
+                            foreach (var ln in File.ReadAllLines(cmdPath))
+                            {
+                                int bar = ln.IndexOf('|');
+                                if (bar <= 0 || !long.TryParse(ln.Substring(0, bar), out var os)) continue;
+                                if (os > lastSeq) lastSeq = os;
+                                if (nowMs - os < 5000) keep.Add(ln);
+                            }
+                    }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+                    var seq = Math.Max(nowMs, lastSeq + 1).ToString();
+                    keep.Add(seq + "|" + cmd);
+                    try { WriteSwap(cmdPath, Encoding.UTF8.GetBytes(string.Join("\r\n", keep) + "\r\n")); }
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                     {
                         await Reply(s, 500, "not written: " + e.Message);

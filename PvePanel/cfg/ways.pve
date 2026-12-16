@@ -24,7 +24,7 @@ resume=0
 way=PVE MM Quarry
 teleport=_bbs_teleport?id=162&fromtown=6
 gk=30848 147687 25903 -2008
-hop=32327|115019 -178242 -864|teleport_request >> teleport_4014943824_6_57_1209024542_1
-hop=0||
+hop=30540|115026 -178206 -872|teleport_request
+hop=0||teleport_4014943824_6_57_1209024542_1
 hop=37011|171963 -173528 3440|enter_world_layer_global?id=501&pos=1
 resume=0

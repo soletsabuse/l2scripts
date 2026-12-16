@@ -91,7 +91,8 @@ TOOLS = [
     {
         "name": "pve_look",
         "description": ("START HERE each turn: a COMPACT picture of one character (a few hundred tokens instead "
-                        "of the 14 KB full state). What it does now, hp, where it stands, its flow state, the answer "
+                        "of the 14 KB full state). What it does now, hp / mp, in combat or not, its target, the toggles "
+                        "left on, where it stands, its flow state, the answer "
                         "to your last command, the strangers near it, the mob kinds around with counts and the "
                         "nearest ones with coordinates, who has been around lately (encounters), what was SAID "
                         "to it: the last private messages (pms) and white-chat lines of players next to it (says), "
@@ -166,7 +167,11 @@ def look(d):
     out = {
         "char": d.get("char"),
         "on": run.get("on"), "doing": run.get("what"), "phase": run.get("phase"), "kills": run.get("kills"),
-        "hp": me.get("hp"), "dead": me.get("dead"), "at": [ux, uy, me.get("z", 0)],
+        "hp": me.get("hp"), "mp": me.get("mp"), "dead": me.get("dead"), "combat": me.get("combat"),
+        "at": [ux, uy, me.get("z", 0)],
+        "target": d.get("tgt"),
+        # a toggle left on (its time is endless) may be eating hp / mp: Arcane Power bled a scout to 1 hp
+        "toggles_on": [b[1] for b in (d.get("buffs") or []) if len(b) > 2 and b[2] >= 4000000],
         "map": (d.get("map") or {}).get("msg"), "areas": (d.get("map") or {}).get("areas"),
         "flow": d.get("flow"),
         "ctl": d.get("ctl"),
