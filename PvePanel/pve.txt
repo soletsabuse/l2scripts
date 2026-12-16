@@ -3564,14 +3564,25 @@ begin
     else if NpcList(i).Dead then begin
       if FightHit then begin
         Inc(Kills);
-        // human: a look at the dead mob before anything else (h_after; h_after_pct % of the kills the longer one)
+        // human: a look at the dead mob before anything else (h_after; h_after_pct % of the kills the longer one).
+        // NOT in a pack beating on us: a person being hit by three wyrms does not admire a corpse,
+        // and the pause read as "the stuns stopped" - the next cast waited the look out
         if CfHuman then begin
-          KillAt := GetTickCount;
-          KillCutDone := false;
-          if (CfHAfterLong > 0) and (Random(100) < FocusPct(CfHAfterLong)) then
-            KillPauseUntil := KillAt + cardinal(DrawDist(DS_AFTERLONG))
-          else KillPauseUntil := KillAt + cardinal(DrawDist(DS_AFTER));
-          PickAt := KillPauseUntil;            // the next mob then: no "noticed" wait on top
+          k := 0;
+          for i := 0 to NpcList.Count - 1 do begin
+            if i >= NpcList.Count then break;
+            if NpcList(i) = nil then continue;
+            if IsOnUs(i) then Inc(k);
+            if k >= 2 then break;
+          end;
+          if k < 2 then begin
+            KillAt := GetTickCount;
+            KillCutDone := false;
+            if (CfHAfterLong > 0) and (Random(100) < FocusPct(CfHAfterLong)) then
+              KillPauseUntil := KillAt + cardinal(DrawDist(DS_AFTERLONG))
+            else KillPauseUntil := KillAt + cardinal(DrawDist(DS_AFTER));
+            PickAt := KillPauseUntil;          // the next mob then: no "noticed" wait on top
+          end;
         end;
       end;
       FightOID := 0;
