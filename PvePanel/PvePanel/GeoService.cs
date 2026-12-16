@@ -105,11 +105,30 @@ namespace PvePanel
             public int X0, Y0, Cell, W, H;
             public byte[] Walk = Array.Empty<byte>();
             public List<string> Extras = new List<string>();
+            public List<int[]> AreaXs = new List<int[]>();   // the farm-area polygons (A lines):
+            public List<int[]> AreaYs = new List<int[]>();   // inside one = inside the farm boundary
+            public List<int[]> AreaBox = new List<int[]>();  // minx,miny,maxx,maxy per polygon
+
             public bool Inside(int wx, int wy)
             {
-                if (wx < X0 || wy < Y0) return false;
-                int cx = (wx - X0) / Cell, cy = (wy - Y0) / Cell;
-                return cx < W && cy < H && Walk[cy * W + cx] != 0;
+                if (wx >= X0 && wy >= Y0)
+                {
+                    int cx = (wx - X0) / Cell, cy = (wy - Y0) / Cell;
+                    if (cx < W && cy < H && Walk[cy * W + cx] != 0) return true;
+                }
+                for (int a = 0; a < AreaXs.Count; a++)
+                {
+                    var bb = AreaBox[a];
+                    if (wx < bb[0] || wy < bb[1] || wx > bb[2] || wy > bb[3]) continue;
+                    var xs = AreaXs[a];
+                    var ys = AreaYs[a];
+                    bool r = false;
+                    for (int i = 0, j = xs.Length - 1; i < xs.Length; j = i++)
+                        if ((ys[i] > wy) != (ys[j] > wy) &&
+                            wx < (double)(xs[j] - xs[i]) * (wy - ys[i]) / (ys[j] - ys[i]) + xs[i]) r = !r;
+                    if (r) return true;
+                }
+                return false;
             }
         }
 
@@ -131,7 +150,30 @@ namespace PvePanel
                         b.W = int.Parse(f[4]); b.H = int.Parse(f[5]);
                     }
                     else if (raw.StartsWith("R ")) rows.Add(raw.Substring(2));
-                    else if (raw.Length > 2 && "KQFSWNXA".IndexOf(raw[0]) >= 0 && raw[1] == ' ') b.Extras.Add(raw.TrimEnd());
+                    else if (raw.Length > 2 && "KQFSWNXA".IndexOf(raw[0]) >= 0 && raw[1] == ' ')
+                    {
+                        b.Extras.Add(raw.TrimEnd());
+                        if (raw[0] == 'A')
+                        {
+                            var f = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                            int n = (f.Length - 1) / 2;
+                            if (n >= 3)
+                            {
+                                var xs = new int[n];
+                                var ys = new int[n];
+                                var bb = new[] { int.MaxValue, int.MaxValue, int.MinValue, int.MinValue };
+                                bool ok = true;
+                                for (int i = 0; i < n && ok; i++)
+                                    if (int.TryParse(f[1 + i * 2], out xs[i]) && int.TryParse(f[2 + i * 2], out ys[i]))
+                                    {
+                                        bb[0] = Math.Min(bb[0], xs[i]); bb[1] = Math.Min(bb[1], ys[i]);
+                                        bb[2] = Math.Max(bb[2], xs[i]); bb[3] = Math.Max(bb[3], ys[i]);
+                                    }
+                                    else ok = false;
+                                if (ok) { b.AreaXs.Add(xs); b.AreaYs.Add(ys); b.AreaBox.Add(bb); }
+                            }
+                        }
+                    }
                 }
             }
             catch (Exception e) when (e is IOException || e is FormatException) { return null; }
