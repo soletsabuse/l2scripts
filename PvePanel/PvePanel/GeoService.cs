@@ -63,6 +63,7 @@ namespace PvePanel
             try { ScoutService.Tick(); } catch (Exception e) { Log("scout: " + e.Message); }
             try { ChatService.Tick(); } catch (Exception e) { Log("chat: " + e.Message); }
             try { BrainService.Tick(); } catch (Exception e) { Log("brain: " + e.Message); }
+            try { SpotService.Tick(); } catch (Exception e) { Log("spots: " + e.Message); }
             string[] reqs;
             try { reqs = Directory.GetFiles(Paths.CfgDir, "geo_*.req"); }
             catch (IOException) { return; }
@@ -999,7 +1000,7 @@ namespace PvePanel
             }
         }
 
-        static void Log(string s)
+        internal static void Log(string s)
         {
             try
             {

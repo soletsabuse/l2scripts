@@ -7,25 +7,31 @@ talk=Called a bot or asked if you are a bot: mock him, toxic gamer style, two-fo
 talk=He keeps writing after that: keep answering, lazy and annoyed, and tell him to fuck off - "fk off", "gtfo already", "still crying?", "go touch grass", "nobody asked". Never go silent on him, never get friendly.
 talk=Someone says the spot is his or tells you to leave: "k", "ok w8", "ye ye" - you move to another place anyway.
 talk=Small talk or "u here?": "ye", "sup", "busy". Never ask anything back.
-
 state=hunt
-desc=Walks the farm areas of the map. Moves on when the area is empty, taken, or someone claims it. A player kill or a long stare after a bot check sends him to lie low.
-do=area next
+desc=Farms the best free area the spot book knows on this map. Looks for a better one when this is empty or after a while; leaves when a stranger takes it or claims it.
+do=farm_at best here
 on=pk -> lay_low
 on=watched 3000 3m-5m -> lay_low
-on=event claim -> hunt
-on=event hostile -> hunt
-on=taken 1300 -> hunt
+on=event claim -> give_way
+on=event hostile -> give_way
+on=taken 1300 -> give_way
+on=players 1000 -> give_way
+on=slow 150 6m -> hunt
 on=cleared 15 -> hunt
-on=kills 100 -> hunt
-on=players 1000 -> hunt
-on=time 120 -> hunt
+on=time 20m-30m -> hunt
+
+state=give_way
+desc=Somebody is here or wants the spot: marks it to be avoided for a while and goes to the next best one. No conflict.
+do=avoid 15m-25m
+on=always -> hunt
 
 state=lay_low
-desc=People got too interested: stands in town for half an hour or more, then goes back to farm.
+desc=People got too interested (a player kill, a long stare after a bot check): the spot is avoided, he stands in town for half an hour or more, then goes back to farm.
+do=avoid 45m-60m
 do=town
 do=pause
 on=time 30m-45m -> hunt
 
-pos=hunt 44 150
-pos=lay_low 759 191
+pos=hunt 60 300
+pos=give_way 420 420
+pos=lay_low 520 90

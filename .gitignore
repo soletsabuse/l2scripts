@@ -14,3 +14,4 @@ PvePanel/data/geodata/
 PvePanel/cfg/brain.json
 PvePanel/cfg/chat.json
 *.flowst
+PvePanel/cfg/spots.json

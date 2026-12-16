@@ -520,6 +520,14 @@ namespace PvePanel
                     await Reply(s, 200, txt, "text/plain; charset=utf-8");
                     return;
                 }
+                case "/api/spots":
+                    // the spot book: every farm area of every map with its numbers, state and score
+                    await Reply(s, 200, SpotService.BookJson(q.TryGetValue("map", out var smv) ? smv.Replace(".navgrid", "") : "", q.TryGetValue("char", out var scv) ? scv : ""), "application/json; charset=utf-8");
+                    return;
+                case "/api/spots/history":
+                    await Reply(s, 200, SpotService.HistoryJson(q.TryGetValue("spot", out var shs) ? shs : "", q.TryGetValue("char", out var shc) ? shc : "",
+                        q.TryGetValue("n", out var shn) && int.TryParse(shn, out var shk) ? Math.Min(400, Math.Max(1, shk)) : 60), "application/json; charset=utf-8");
+                    return;
                 case "/api/flow/catalog":
                     // the bricks of a flow (actions, conditions, groups): the Flows page and the MCP tools read this
                     await SendFile(s, Path.Combine(Paths.PveDir, "flow_catalog.json"));
@@ -610,6 +618,16 @@ namespace PvePanel
                     // the brain's API key: {"api_key": "..."} into cfg\brain.json ("" removes it)
                     var berr = BrainService.Save(Encoding.UTF8.GetString(body));
                     if (berr != "") { await Reply(s, 400, berr); return; }
+                    await Reply(s, 200, "{\"ok\":true}", "application/json; charset=utf-8");
+                    return;
+                }
+                case "/api/spots/mark":
+                {
+                    // ?spot=MAP/k&state=avoid|clear[&min=30][&by=who], the body = why
+                    var merr = SpotService.Mark(q.TryGetValue("spot", out var msv) ? msv : "", q.TryGetValue("state", out var mst) ? mst : "",
+                        q.TryGetValue("min", out var mmv) && int.TryParse(mmv, out var mmn) ? mmn : 30, Encoding.UTF8.GetString(body).Trim(),
+                        q.TryGetValue("by", out var mby) ? mby : "panel");
+                    if (merr != "") { await Reply(s, 400, merr); return; }
                     await Reply(s, 200, "{\"ok\":true}", "application/json; charset=utf-8");
                     return;
                 }

@@ -303,6 +303,24 @@
   #wayBox .wcard, #friendBox .wcard, #flowHelp .wcard { width: min(600px, 92vw); max-height: 82vh; overflow: auto; background: var(--panel); border: 1px solid var(--line2);
     border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); }
   #wayBox h3, #friendBox h3, #flowHelp h3 { margin: 0 0 10px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  /* the Spots page */
+  #spBook .mapcard { margin-bottom: 12px; }
+  #spBook table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  #spBook th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 4px 8px; white-space: nowrap; }
+  #spBook td { padding: 7px 8px; border-top: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+  #spBook td.why { white-space: normal; color: var(--muted); font-size: 12px; min-width: 160px; }
+  #spBook tr.sel td { background: rgba(90, 169, 255, .07); }
+  #spBook tr:hover td { background: rgba(255, 255, 255, .025); cursor: pointer; }
+  .sst { font-size: 11px; font-weight: 700; padding: 2px 9px; border-radius: 99px; border: 1px solid; text-transform: uppercase; letter-spacing: .05em; }
+  .sst.free { color: #5fd39a; border-color: #1f5a41; background: #11261d; }
+  .sst.taken { color: #ffb86b; border-color: #6a4a1f; background: #2a1f11; }
+  .sst.avoid { color: #ff7a7a; border-color: #6a2626; background: #2a1414; }
+  .sst.ours, .sst.mine { color: #7fb6f5; border-color: #24476e; background: #142336; }
+  .sbar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--panel3); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .sbar i { display: block; height: 100%; background: linear-gradient(90deg, #3d8bd9, #5fd39a); }
+  #spHist .ev { padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.5; }
+  #spHist .ev:first-child { border-top: 0; }
+  #spHist .ev b { font-weight: 600; }
   /* the flow editor: bricks */
   #flowEd .stname { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; }
   #flowEd .stdesc { width: 100%; margin: 8px 0 4px; resize: vertical; font-size: 12px; line-height: 1.5; color: var(--muted); }
@@ -380,6 +398,7 @@
     <button class="nav" data-page="buffs"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>Buffs &amp; shop</button>
     <button class="nav" data-page="human"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Human<span class="n" id="nHuman"></span></button>
     <button class="nav" data-page="alerts"><svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Alerts &amp; misc</button>
+    <button class="nav" data-page="spots"><svg class="i" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-10.5a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.3"/></svg>Spots<span class="n" id="nSpots"></span></button>
     <button class="nav" data-page="presets"><svg class="i" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z"/><path d="m3 12.5 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>Presets</button>
     <button class="nav" data-page="tools"><svg class="i" viewBox="0 0 24 24"><path d="M14.5 6.5a4.2 4.2 0 0 0-5.6 5.6L3 18l3 3 5.9-5.9a4.2 4.2 0 0 0 5.6-5.6l-2.8 2.8-2.5-2.5z"/></svg>Tools<span class="n" id="nBp"></span></button>
     <button class="nav" data-page="log"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Log</button>
@@ -670,6 +689,14 @@
     </section>
 
     <!-- ===== presets: the farm preset / the map & way, reusable between characters ===== -->
+    <section class="page" id="pgSpots" data-page="spots" hidden>
+      <div class="ph"><h2>Spots</h2><span class="sub">every farm area of every map, and what the bots learned about it: how it feeds, who was seen there, where it got us killed. The flows and an AI pick the next spot from this book</span><span class="sp"></span>
+        <select id="spState" title="Show only"><option value="">all states</option><option value="free">free</option><option value="taken">taken</option><option value="avoid">avoid</option><option value="ours">ours</option></select></div>
+      <div style="display:grid; grid-template-columns: 1fr 360px; gap: 12px; min-height: 0; flex: 1">
+        <div class="scroll" id="spBook" style="min-height:0"></div>
+        <div class="card scroll" style="min-height:0"><h3>What happened <span class="sub" id="spHistOf"></span></h3><div id="spHist"></div></div>
+      </div>
+    </section>
     <section class="page" id="pgPresets" data-page="presets" hidden>
       <div class="ph"><h2>Presets</h2><span class="sub">a character = a farm preset (rules, targets, buffs, human) + a map &amp; way (grid, teleport, hops) + its own run / profile. Save either part once, apply it to any character</span></div>
       <div class="grid2 scroll">
@@ -1166,6 +1193,7 @@ function renderPage() {
   else if (page === 'presets') renderPresets();
   else if (page === 'tools') renderTools();
   else if (page === 'flows') renderFlows();
+  else if (page === 'spots') renderSpots();
   else if (page === 'log') renderLog();
 }
 function renderAll() { renderTop(); renderSave(); renderPresetBar(); renderPage(); }
@@ -2420,6 +2448,16 @@ function flowEdRender() {
       return sl;
     }
     if (verb === 'radius' || verb === 'pull_size') return numArg(val, false, onCh, meta.d || '');
+    if (verb === 'avoid') return numArg(val, true, onCh, meta.d || '');
+    if (verb === 'farm_at') {
+      // best / best here, or one spot of the book by its id
+      const ids = (spBook ? spBook.spots.map(s => s.id) : []);
+      const sl = el('select', { style: 'flex:1; min-width:70px', title: meta.d || '' }, ...['best here', 'best', ...ids].map(o => el('option', { value: o, text: o, selected: o === val })));
+      if (val && !['best here', 'best', ...ids].includes(val)) sl.append(el('option', { value: val, text: val, selected: true }));
+      sl.onchange = () => onCh(sl.value);
+      if (!spBook) apiGet('/api/spots').then(r => r.json()).then(b => { spBook = b; }).catch(() => {});
+      return sl;
+    }
     const inp = el('input', { value: val, type: 'text', placeholder: meta.a || '', style: 'flex:1; min-width:60px', title: meta.d || '' });
     inp.onchange = () => onCh(inp.value.trim());
     return inp;
@@ -2434,11 +2472,11 @@ function flowEdRender() {
       return s;
     }
     if (cw === 'pm' || cw === 'pk' || cw === 'always' || cw === 'back' || cw === 'anywhere') return el('span', { class: 'dim', text: '—', style: 'width:84px' });
-    if (cw === 'noplayers' || cw === 'free' || cw === 'watched') {
+    if (cw === 'noplayers' || cw === 'free' || cw === 'watched' || cw === 'slow') {
       // distance + a typed time, side by side
       const parts = (ca || '').trim().split(/\s+/);
       let sec = parts.slice(1).join('');
-      const d = el('input', { type: 'number', value: parts[0] || '', min: 0, placeholder: 'dist', style: 'width:64px', title: meta.d || '' });
+      const d = el('input', { type: 'number', value: parts[0] || '', min: 0, placeholder: cw === 'slow' ? 'kills/h' : 'dist', style: 'width:64px', title: meta.d || '' });
       const out = () => { if (d.value.trim()) onCh((d.value.trim() + ' ' + sec).trim()); };
       d.onchange = out;
       return el('span', { class: 'row', style: 'gap:4px; align-items:center; flex-wrap:nowrap' },
@@ -2865,6 +2903,77 @@ $('sniffBack').onclick = () => sniffCmd('start');
 $('waySniff').onclick = () => sniffCmd('sniff');
 $('waySniffBack').onclick = () => sniffCmd('start');
 window.addEventListener('beforeunload', () => flushAll());
+// ===== the Spots page: the spot book (/api/spots) - telemetry per farm area, the events, the marks =====
+let spBook = null, spSel = '', spPollT = 0;
+const spDur = s => s == null ? '—' : s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : s < 172800 ? (s / 3600).toFixed(1) + ' h' : Math.round(s / 86400) + ' d';
+async function spLoad() {
+  try {
+    spBook = await (await apiGet('/api/spots' + (cur ? '?char=' + encodeURIComponent(cur) : ''))).json();
+    const hist = await (await apiGet('/api/spots/history?n=60' + (spSel ? '&spot=' + encodeURIComponent(spSel) : ''))).json();
+    spDraw(hist);
+  } catch (e) {}
+}
+async function spMark(id, state, min, why) {
+  try {
+    const r = await fetch('/api/spots/mark?spot=' + encodeURIComponent(id) + '&state=' + state + '&min=' + (min || 30) + '&by=panel', { method: 'PUT', headers: HDR, body: why || '' });
+    if (!r.ok) throw new Error(await r.text());
+    spLoad();
+  } catch (e) { toast('Not marked: ' + e.message); }
+}
+async function spGo(s) {
+  if (!cur) return;
+  try {
+    const r = await fetch('/api/ctl?char=' + encodeURIComponent(cur), { method: 'PUT', headers: HDR, body: 'farm_at ' + s.id });
+    if (!r.ok) throw new Error(await r.text());
+    toast(charLabel(cur) + ' goes to ' + s.id);
+  } catch (e) { toast('Not sent: ' + e.message); }
+}
+function spDraw(hist) {
+  const box = $('spBook'); if (!box || !spBook) return;
+  box.textContent = '';
+  const flt = $('spState').value, maps = {};
+  for (const s of spBook.spots) if (!flt || s.state === flt || (flt === 'ours' && s.state === 'mine')) (maps[s.map] = maps[s.map] || []).push(s);
+  const top = Math.max(1, ...spBook.spots.map(s => s.score));
+  const here = (spBook.chars || []).reduce((m, c) => { (m[c.map] = m[c.map] || []).push(c); return m; }, {});
+  if (!Object.keys(maps).length) box.append(el('div', { class: 'empty', text: spBook.spots.length ? 'No spots in this state.' : 'No spots yet: draw farm areas on a map (the map editor, tool F-area) - every area becomes a spot.' }));
+  for (const [map, list] of Object.entries(maps)) {
+    const who = (here[map] || []).map(c => c.char + (c.in_spot ? ' in #' + c.in_spot.split('/').pop() : ''));
+    const card = el('div', { class: 'card mapcard' }, el('h3', null, map.replace(/_/g, ' '),
+      list[0].loc ? el('span', { class: 'chip c', style: 'margin-left:8px', title: 'The saved location that leads here (Presets page): a character on another map can be sent', text: 'loc ' + list[0].loc }) :
+        el('span', { class: 'chip', style: 'margin-left:8px', title: list[0].way ? 'The map carries its own way (teleport, gatekeeper, hops): a character on another map can be sent' : 'The map has no way and no saved location: only a character already on it can be sent', text: list[0].way ? 'own way' : 'no way' }),
+      who.length ? el('span', { class: 'sub', style: 'margin-left:10px', text: 'here now: ' + who.join(', ') }) : null));
+    const tb = el('table', null, el('tr', null, ...['#', 'state', '', 'score', 'kills / h', 'farmed', 'visits', 'deaths', 'found taken', 'last stranger', ''].map(t => el('th', { text: t }))));
+    for (const s of list.sort((a, b) => a.k - b.k)) {
+      const canGo = cur && (s.same_map || s.loc || s.way) && s.state !== 'mine';
+      tb.append(el('tr', { class: s.id === spSel ? 'sel' : '', onclick: () => { spSel = spSel === s.id ? '' : s.id; spLoad(); } },
+        el('td', null, el('b', { text: '#' + s.k }), s.z ? el('span', { class: 'dim', text: '  z ' + s.z }) : null),
+        el('td', null, el('span', { class: 'sst ' + s.state, text: s.state })),
+        el('td', { class: 'why', text: s.why }),
+        el('td', null, el('span', { class: 'sbar' }, el('i', { style: 'width:' + Math.round(100 * s.score / top) + '%' })), String(s.score)),
+        el('td', { text: s.kills_h == null ? '—' : String(s.kills_h), title: s.kills_h == null ? 'Unknown until 3 minutes are farmed there' : s.kills + ' kills in ' + s.farmed_min + ' min' }),
+        el('td', { text: s.farmed_min ? spDur(s.farmed_min * 60) : '—' }),
+        el('td', { text: String(s.visits) }),
+        el('td', null, String(s.deaths), s.pks ? el('span', { style: 'color:#ff7a7a', text: '  (' + s.pks + ' pk)' }) : null),
+        el('td', { text: String(s.found_taken) }),
+        el('td', { text: s.stranger ? s.stranger + ', ' + spDur(s.stranger_ago_s) + ' ago' : '—' }),
+        el('td', { style: 'text-align:right' },
+          el('button', { class: 'ghost', disabled: !canGo, text: 'Send ' + (cur ? charLabel(cur) : ''), title: canGo ? (s.same_map ? 'He walks there' : 'Another location: he flies there by ' + (s.loc ? 'the location ' + s.loc : "the map's own way")) : 'No way known from where he is', onclick: e => { e.stopPropagation(); spGo(s); } }),
+          s.state === 'avoid' || s.state === 'taken'
+            ? el('button', { class: 'ghost', text: 'Clear', title: 'Forget the mark and the stranger seen here', onclick: e => { e.stopPropagation(); spMark(s.id, 'clear'); } })
+            : el('button', { class: 'ghost danger', text: 'Avoid 30m', title: 'Keep our characters away from this spot for 30 minutes', onclick: e => { e.stopPropagation(); spMark(s.id, 'avoid', 30, 'marked on the panel'); } }))));
+    }
+    card.append(tb); box.append(card);
+  }
+  $('nSpots').textContent = spBook.spots.filter(s => s.state === 'free').length || '';
+  const hb = $('spHist'); hb.textContent = '';
+  $('spHistOf').textContent = spSel ? spSel + ' (click the row again for all)' : 'all spots';
+  const col = { enter: '#7fb6f5', leave: '#8fa3bd', seen: '#ffb86b', death: '#ff7a7a', pk: '#ff7a7a', avoid: '#ff7a7a', clear: '#5fd39a', go: '#c792ff' };
+  if (!hist.length) hb.append(el('div', { class: 'dim', text: 'Nothing yet.' }));
+  for (const e of hist) hb.append(el('div', { class: 'ev' }, el('span', { class: 'dim', text: spDur(e.ago_s) + ' ago  ' }),
+    el('b', { style: 'color:' + (col[e.kind] || '#8fa3bd'), text: e.kind }), '  ' + e.spot + (e.char ? ' · ' + e.char : ''), e.text ? el('div', { class: 'dim', text: e.text }) : null));
+}
+function renderSpots() { spLoad(); clearInterval(spPollT); spPollT = setInterval(() => { if (page === 'spots') spLoad(); else clearInterval(spPollT); }, 3000); }
+$('spState').onchange = () => spLoad();
 // a link straight to a place: #flows, #flows/botSlayer, #flows/botSlayer/hunt (page / character / flow state)
 setTimeout(async () => {
   const [pg, chr, stId] = decodeURIComponent(location.hash.slice(1)).split('/');

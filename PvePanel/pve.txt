@@ -499,6 +499,16 @@ var
   OutMs: array[0..3] of integer;            // how long the line takes to type (0 = said at once)
   OutQAt, OutFreeAt: array[0..3] of cardinal; // queued at; the hands came free at (0 = still fighting)
   FightAt: cardinal;                        // the farm tick last saw mobs on us: the keyboard is busy
+  SpotSeq, SpotArg, SpotGoal: string;       // the spot book (the panel): the question out, the spot we were sent to ("MAP/k")
+  SpotPend: boolean;                        // ... an answer is awaited
+  SpotAvoid: string;
+  SpotStuckUntil: cardinal;                 // nowhere else to go: 'taken' / 'players' keep quiet until then
+  SpotAvoidAt: cardinal;
+  SpotMap: string;                          // the book sent us to ANOTHER map (its file name): it stays ours over a settings reload
+  SpotAskAt: cardinal;
+  SpotTry: integer;
+  FlowArrAt: cardinal;                      // he ARRIVED at the state's area / spot at (0 = still on the road)
+  FlowArrKills: integer;
   FlowQuiet: boolean;                       // FlowEnter resumes a state: nothing to remember
   OutTyping: boolean;                       // he stands and types: the farm waits
   EvName, EvNick: string;                   // the last event the brain sent (ctl "event <name> [nick]"): what a chat line WAS
@@ -2653,7 +2663,7 @@ begin
     L.Add(' "tgt": {"oid": ' + IntToStr(CurTarget) + ', "id": ' + IntToStr(NpcList(i).ID) + ', "name": ' + JStr(NpcList(i).Name) +
       ', "hp": ' + IntToStr(NpcList(i).HP) + ', "dist": ' + IntToStr(TgtDist(CurTarget)) + '},')
   else L.Add(' "tgt": null,');
-  L.Add(' "map": {"file": ' + JStr(MapFile) + ', "ok": ' + JBool(MapOk) + ', "msg": ' + JStr(MapMsg) + ', "spots": ' +
+  L.Add(' "map": {"file": ' + JStr(MapFile) + ', "grid": ' + JStr(CfGrid) + ', "area": ' + IntToStr(FlowArea) + ', "ok": ' + JBool(MapOk) + ', "msg": ' + JStr(MapMsg) + ', "spots": ' +
     IntToStr(SpotN) + ', "safe": ' + JBool(HasSafe) + ', "ver": ' + JStr(MapVer) + ', "teleport": ' + JStr(MapTeleport) +
     ', "rails": ' + IntToStr(NavRailCount()) + ', "areas": ' + IntToStr(ArN) + '},');
   L.Add(' "cfg": {"read": ' + JStr(CfgReadAt) + ', "rules": ' + IntToStr(RuN) + ', "errors": [' + CfgErr + ']},');
@@ -2678,7 +2688,7 @@ begin
   // what the flow knows about people: who checked / accused us and still stands there, a PK death waiting
   if WatchNick = '' then WatchAt := GetTickCount;
   L.Add(' "social": {"watch": ' + JStr(WatchNick) + ', "watch_s": ' + IntToStr((GetTickCount - WatchAt) div 1000) +
-    ', "watch_dist": ' + IntToStr(PlayerDist(WatchNick)) + ', "pk": ' + JBool(PkPending) +
+    ', "watch_dist": ' + IntToStr(PlayerDist(WatchNick)) + ', "pk": ' + JBool(PkPending) + ', "goal": ' + JStr(SpotGoal) + ', "arrived": ' + JBool(FlowArrAt <> 0) + ', "hop_fail": ' + IntToStr(HopFailN) + ', "aden_fail": ' + IntToStr(AdenFailN) +
     ', "event": ' + JStr(EvName) + ', "event_from": ' + JStr(EvNick) + '},');
   L.Add(' "encounters": ' + EncJson() + ',');
   L.Add(' "pms": ' + PmsJson() + ',');
@@ -2933,6 +2943,7 @@ begin
   OldGeo := EffGeo();
   OldSlope := EffSlope();
   LoadCfg(L);
+  if SpotMap <> '' then CfGrid := SpotMap;    // the book's map outlives a settings reload (ctl reset / the next pick end it)
   FlowPresetName := '';                      // the character's own file is the profile again
   FlowLocName := '';                         // ... and its own map: a flow's loc is applied again on its next entry
   L.Free;
@@ -6730,9 +6741,113 @@ var L: TStringList;
 begin
   if (k < 0) or (k >= FlowStN) then exit;
   L := TStringList.Create;
-  L.Add(FlowName + '|' + FlowStId[k] + '|' + IntToStr(FlowClock()));
+  L.Add(FlowName + '|' + FlowStId[k] + '|' + IntToStr(FlowClock()) + '|' + SpotGoal);
   WriteText(Script.Path + 'cfg\' + Tag + '.flowst', L);
   L.Free;
+end;
+
+// ---- the spot book. The panel knows every farm area of every map and what the bots learned
+// there; the bot asks it WHERE to farm and gets back a map, an area and the saved location that
+// leads there. cfg\spot_<tag>.req: "seq|pick|best" / "seq|pick|best here" / "seq|pick|MAP/k" /
+// "seq|avoid|minutes why"; the answer cfg\spot_<tag>.ans: "seq|1|MAP|k|loc" or "seq|0|why"
+procedure SpotAsk(Cmd, Arg: string);
+var L: TStringList;
+begin
+  SpotSeq := IntToStr(GetTickCount);
+  L := TStringList.Create;
+  // an avoid asked a moment ago rides along with the pick: the two would overwrite each other
+  if (Cmd = 'pick') and (SpotAvoid <> '') and (GetTickCount - SpotAvoidAt < 5000) then L.Add(SpotSeq + '|' + Cmd + '|' + Arg + '|' + SpotAvoid)
+  else L.Add(SpotSeq + '|' + Cmd + '|' + Arg);
+  if Cmd = 'avoid' then begin
+    SpotAvoid := Arg;
+    SpotAvoidAt := GetTickCount;
+  end else SpotAvoid := '';
+  WriteText(Script.Path + 'cfg\spot_' + Tag + '.req', L);
+  L.Free;
+  if Cmd = 'pick' then begin
+    SpotPend := true;
+    SpotArg := Arg;
+    SpotAskAt := GetTickCount;
+  end;
+end;
+
+// farm the area K of the map Map. Another map than the loaded one: its saved location (Loc) brings
+// the map, the way and the fight preset; with no location ("@") the map alone is switched - it
+// owns its way (K way / teleport / gk / hop lines), so he gets there all the same
+procedure SpotApply(Map, K, Loc: string);
+begin
+  SpotGoal := Map + '/' + K;
+  FlowArrAt := 0;
+  if (LowerCase(Map + '.navgrid') <> LowerCase(CfGrid)) and (LowerCase(Map) <> LowerCase(CfGrid)) then begin
+    if (Loc <> '') and (Loc <> '@') then FlowApplyLoc(Loc)
+    else begin
+      CfGrid := Map + '.navgrid';
+      CfGridVer := '';
+      FlowLocName := '';
+      Say('[Spot]', 'the map ' + CfGrid + ' (no saved location: the map brings its own way)', 0);
+      HaveRet := false;
+      ScanMapK();
+      GeoSeq := '';
+      GeoLoadedSeq := '';
+      MapWanted := true;
+      CurTarget := 0;
+      RoamOn := false;
+    end;
+    SpotMap := CfGrid;
+    FlowWantArea := K;
+    exit;
+  end;
+  if FlowSetArea(K) then FlowWantArea := '' else FlowWantArea := K;
+end;
+
+procedure SpotTick();
+var L: TStringList;
+  S, Map, Loc, K: string;
+begin
+  if not SpotPend then exit;
+  L := TStringList.Create;
+  S := '';
+  if ReadText(Script.Path + 'cfg\spot_' + Tag + '.ans', L) and (L.Count > 0) then S := L[0];
+  L.Free;
+  if Fld(S, 0, '|') <> SpotSeq then begin
+    // the panel is silent: ask again, three times, then farm on where we are
+    if GetTickCount - SpotAskAt > 6000 then begin
+      Inc(SpotTry);
+      if SpotTry >= 3 then begin
+        SpotPend := false;
+        SpotTry := 0;
+        Say('[Spot]', 'the panel did not name a spot - staying', 128);
+      end else SpotAsk('pick', SpotArg);
+    end;
+    exit;
+  end;
+  SpotPend := false;
+  SpotTry := 0;
+  if Fld(S, 1, '|') <> '1' then begin
+    Say('[Spot]', 'no spot to go to: ' + Fld(S, 2, '|') + ' - staying in the area ' + IntToStr(ArIdx), 0);
+    if FlowArea < 0 then FlowSetArea(IntToStr(ArIdx));   // nowhere better: the area he was in, not the whole map
+    SpotStuckUntil := GetTickCount + 300000;
+    exit;
+  end;
+  Say('[Spot]', 'going to ' + Fld(S, 2, '|') + '/' + Fld(S, 3, '|') + ' - ' + Fld(S, 5, '|'), 0);
+  SpotApply(Fld(S, 2, '|'), Fld(S, 3, '|'), Fld(S, 4, '|'));
+  FlowRemember(FlowCur);
+end;
+
+// at the state's area / spot (not on the road to it)
+function FlowAtPlace(): boolean;
+var R: integer;
+begin
+  result := false;
+  if (not MapOk) or FarFromMap() or FlowTownGo or SpotPend then exit;
+  if (FlowAncX = 0) and (FlowAncY = 0) then exit;
+  // an area: he stands INSIDE its polygon (two areas side by side share their far-corner circles)
+  if (FlowArea >= 0) and (FlowArea < ArN) then begin
+    result := AreaInside(FlowArea, User.X, User.Y);
+    exit;
+  end;
+  R := FlowRadius;
+  result := Dist2D(FlowAncX, FlowAncY) <= R + 400;
 end;
 
 procedure FlowEnter(k: integer);
@@ -6745,6 +6860,7 @@ begin
   if (k <> FlowCur) and (not FlowQuiet) then FlowRemember(k);
   FlowCur := k;
   FlowEnterAt := GetTickCount;
+  FlowArrAt := 0;
   FlowKills0 := Kills;
   FlowNoPlSince := GetTickCount;
   FlowClearSince := GetTickCount;
@@ -6794,6 +6910,17 @@ begin
       FlowWentTown := true;                  // ... and the way back runs even with death=wait
     end
     else if Verb = 'loc' then FlowApplyLoc(A)
+    // the spot book picks the place: farm_at best | best here | MAP/k
+    else if Verb = 'farm_at' then begin
+      if A = '' then A := 'best';
+      SpotAsk('pick', A);
+    end
+    // keep everybody away from the spot we stand in (were just sent to) for a while
+    else if Verb = 'avoid' then begin
+      Sp := FlowNum(A, 1800) div 60;
+      if Sp < 1 then Sp := 1;
+      SpotAsk('avoid', IntToStr(Sp) + ' ' + FlowLastWhy);
+    end
     else if Verb = 'preset' then FlowApplyPreset(A)
     else if Verb = 'say' then Say('[Flow]', A, 0)
     else if Verb = 'alert' then Alert('[Flow]', A, 'msg.wav')
@@ -6898,6 +7025,7 @@ begin
         if k >= 0 then begin
           Was := cardinal(i) * 1000;
           Trip := false;
+          SpotArg := Fld(L[0], 3, '|');          // the spot the book had sent him to: the same map again
           Say('[Flow]', 'back in state ' + FlowStId[k] + ' where the restart caught him (' + IntToStr(i div 60) + ' min in it)', 0);
         end;
       end;
@@ -6919,6 +7047,7 @@ begin
       // the clock runs on from where it was, and the town trip is not made a second time
       if GetTickCount > Was then FlowEnterAt := GetTickCount - Was else FlowEnterAt := 1;
       FlowTownGo := Trip;
+      if (CurId = '') and (Pos('/', SpotArg) > 1) then SpotApply(Copy(SpotArg, 1, Pos('/', SpotArg) - 1), Copy(SpotArg, Pos('/', SpotArg) + 1, 9), '@');
     end;
   end else begin
     Say('[Flow]', 'Flow "' + CfFlow + '" has no states - the plain farm', 128);
@@ -6939,14 +7068,17 @@ begin
   B := FlowTrB[t];
   if W = 'always' then result := true
   else if W = 'time' then result := GetTickCount - FlowEnterAt >= cardinal(A) * 1000
-  else if W = 'players' then result := StrangerNear(A)
+  // (not in town on the way back - it is full of people; and not while the book just said
+  // there is nowhere else to go: he would bounce between the states for nothing)
+  else if W = 'players' then result := (not FarFromMap()) and (GetTickCount >= SpotStuckUntil) and StrangerNear(A)
   else if W = 'noplayers' then begin
     if StrangerNear(A) then FlowNoPlSince := GetTickCount
     else result := GetTickCount - FlowNoPlSince >= cardinal(B) * 1000;
   end
   else if W = 'hp_below' then result := User.HP < A
   else if W = 'taken' then begin             // a stranger within A of the state's spot (no spot: of me)
-    if (FlowAncX <> 0) or (FlowAncY <> 0) then result := StrangerNearPt(FlowAncX, FlowAncY, A)
+    if FarFromMap() or (GetTickCount < SpotStuckUntil) then result := false
+    else if (FlowAncX <> 0) or (FlowAncY <> 0) then result := StrangerNearPt(FlowAncX, FlowAncY, A)
     else result := StrangerNear(A);
   end
   else if W = 'free' then begin              // nobody within A of the state's spot for B seconds
@@ -6971,6 +7103,14 @@ begin
   else if W = 'event' then result := EvPending and (EvName = LowerCase(Trim(Fld(C, 1, ' '))))
   // died with a player on us or right next to us
   else if W = 'pk' then result := PkPending
+  // he reached the state's area / spot; could not get there (the teleports keep failing)
+  else if W = 'arrived' then result := FlowArrAt <> 0
+  else if W = 'noway' then result := (HopFailN >= 3) or (AdenFailN >= 4)
+  // the spot does not feed: fewer than A kills an hour, measured B seconds after he arrived
+  else if W = 'slow' then begin
+    if (FlowArrAt <> 0) and (GetTickCount - FlowArrAt >= cardinal(B) * 1000) and (B > 0) then
+      result := (Kills - FlowArrKills) * 3600 div B < A;
+  end
   // the one who checked / accused us still stands within A after B seconds: he is watching.
   // (He left and stays away 10 minutes: forgotten)
   else if W = 'watched' then begin
@@ -7001,6 +7141,8 @@ begin
     EvPending := false;
     PkPending := false;
     WatchNick := '';
+    SpotMap := '';
+    SpotGoal := '';
     k := FlowStIdx(FlowStart);
     if (k < 0) and (FlowStN > 0) then k := 0;
     if k >= 0 then begin
@@ -7086,6 +7228,11 @@ begin
       CtlMsg := 'farming the area ' + IntToStr(FlowArea);
     end else CtlMsg := 'no area ' + A + ' (the loaded map has ' + IntToStr(ArN) + ')';
   end
+  else if W = 'farm_at' then begin
+    SpotAsk('pick', A);
+    CtlOk := true;
+    CtlMsg := 'asked the spot book for ' + A;
+  end
   else if W = 'scout' then begin
     ScoutOn := A = '1';
     CtlOk := true;
@@ -7103,7 +7250,12 @@ begin
     FlowLoad();
   end;
   FlowCtl();
+  SpotTick();
   if FlowCur < 0 then exit;
+  if (FlowArrAt = 0) and FlowAtPlace() then begin
+    FlowArrAt := GetTickCount;
+    FlowArrKills := Kills;
+  end;
   if GetTickCount - FlowChkAt < 500 then exit;
   FlowChkAt := GetTickCount;
   for k := 0 to FlowTrN - 1 do begin

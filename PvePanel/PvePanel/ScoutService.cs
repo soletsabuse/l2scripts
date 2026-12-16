@@ -228,7 +228,7 @@ namespace PvePanel
             }
         }
 
-        static List<(int[] Poly, int Z)> ReadAreas(string mapPath)
+        internal static List<(int[] Poly, int Z)> ReadAreas(string mapPath)
         {
             var res = new List<(int[] Poly, int Z)>();
             if (!File.Exists(mapPath)) return res;
@@ -254,7 +254,7 @@ namespace PvePanel
             return res;
         }
 
-        static bool PointIn(double x, double y, int[] p)
+        internal static bool PointIn(double x, double y, int[] p)
         {
             bool r = false;
             int n = p.Length / 2;
@@ -283,7 +283,7 @@ namespace PvePanel
             return n == 0 ? 0 : 100 * hit / n;
         }
 
-        static bool SameLevel(int z1, int z2) => z1 == 0 || z2 == 0 || Math.Abs(z1 - z2) <= 250;
+        internal static bool SameLevel(int z1, int z2) => z1 == 0 || z2 == 0 || Math.Abs(z1 - z2) <= 250;
 
         /// <summary>The farm areas a map already has: [{k, z, cx, cy, poly}].</summary>
         public static string AreasJson(string mapPath)

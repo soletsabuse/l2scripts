@@ -37,6 +37,43 @@ TOOLS = [
                         "required": ["char"]},
     },
     {
+        "name": "pve_spots",
+        "description": ("The spot book: every farm area of every map (id 'MAP/k') with its telemetry - state (free / taken by a "
+                        "stranger / ours = another of our characters / mine / avoid), why, kills_h (null until 3 min farmed), "
+                        "farmed_min, visits, deaths, pks, found_taken, who was seen in it and when, the saved location (loc) that "
+                        "leads to its map, and a score: the higher, the better to go to NOW. With 'char' the score counts the road "
+                        "(dist on his own map; another map costs a town trip). Also the live characters: where each stands."),
+        "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}, "map": {"type": "string"},
+                                                         "state": {"type": "string", "description": "only spots in this state"}}},
+    },
+    {
+        "name": "pve_spot_history",
+        "description": ("The spot events, newest first: enter / leave (with the time and the kills made) / seen (a stranger stands "
+                        "in it) / death / pk / avoid / clear. Narrow with 'spot' (MAP/k) or 'char'."),
+        "inputSchema": {"type": "object", "properties": {"spot": {"type": "string"}, "char": {"type": "string"}, "n": {"type": "integer"}}},
+    },
+    {
+        "name": "pve_spot_mark",
+        "description": ("Mark a spot: state 'avoid' keeps our characters away for 'minutes' (a PK, a watcher, somebody claims "
+                        "it) with a 'why'; 'clear' forgets the mark and the stranger seen in it."),
+        "inputSchema": {"type": "object", "properties": {"spot": {"type": "string"}, "state": {"type": "string", "enum": ["avoid", "clear"]},
+                                                         "minutes": {"type": "integer"}, "why": {"type": "string"}},
+                        "required": ["spot", "state"]},
+    },
+    {
+        "name": "pve_spot_go",
+        "description": ("Send a character to farm a spot of the book: 'spot' is an id 'MAP/k', or 'best' (the best free spot of any "
+                        "map a saved location leads to) / 'best here' (his own map only). On the same map he walks; another map = "
+                        "the town, the gatekeeper and the hops of that location's way. Then watch pve_travel."),
+        "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}, "spot": {"type": "string"}}, "required": ["char", "spot"]},
+    },
+    {
+        "name": "pve_travel",
+        "description": ("Where a character is on its way: the spot it was sent to and from where, how long ago, whether it arrived, "
+                        "what it does right now (the hop / teleport step), failed hops and town teleports, the last log lines of the road."),
+        "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}}, "required": ["char"]},
+    },
+    {
         "name": "pve_flow_catalog",
         "description": ("The bricks a flow is built from: every action (do) and condition (on) with its group (fight / place / "
                         "people / chat / other), argument syntax, default and what it does, plus the chat events the AI brain "
@@ -292,6 +329,8 @@ def flow_text(name, f, cat, old_text):
                 errs.append("state %s: '%s' wants a number or a range (%s)" % (s.get("id"), verb, m["a"]))
             elif m["k"] in ("area", "spot") and not re.fullmatch(r"next|\d+", arg.strip()):
                 errs.append("state %s: '%s' wants a number or 'next'" % (s.get("id"), verb))
+            elif m["k"] == "pick" and not re.fullmatch(r"best|best here|best in [A-Za-z0-9_,-]+|[A-Za-z0-9_-]+/\\d+", arg.strip()):
+                errs.append("state %s: '%s' wants best here | best | best in MAP1,MAP2 | MAP/k" % (s.get("id"), verb))
             elif m["k"] in ("text", "loc", "preset") and not arg.strip():
                 errs.append("state %s: '%s' needs %s" % (s.get("id"), verb, m["a"]))
         for t in s.get("on") or []:
@@ -306,7 +345,7 @@ def flow_text(name, f, cat, old_text):
             elif m["k"] in ("num", "time") and not (len(parts) == 1 and re.fullmatch(num, parts[0])):
                 errs.append("state %s: '%s' wants %s" % (s.get("id"), cw, m["a"]))
             elif m["k"] == "dist_time" and not (len(parts) == 2 and parts[0].isdigit() and re.fullmatch(num, parts[1])):
-                errs.append("state %s: '%s' wants a distance and a time (%s)" % (s.get("id"), cw, m["a"]))
+                errs.append("state %s: '%s' wants a number and a time (%s)" % (s.get("id"), cw, m["a"]))
             elif m["k"] == "event" and arg.strip() not in cat["events"]:
                 errs.append("state %s: 'event' wants one of %s" % (s.get("id"), ", ".join(cat["events"])))
             if to not in ids:
@@ -382,6 +421,40 @@ def call(name, a):
         return http("GET", "/api/status")
     if name == "pve_state":
         return http("GET", "/api/file?name=" + urllib.parse.quote(a["char"] + ".pve.json"))
+    if name == "pve_spots":
+        q = []
+        if a.get("char"):
+            q.append("char=" + urllib.parse.quote(a["char"]))
+        if a.get("map"):
+            q.append("map=" + urllib.parse.quote(a["map"]))
+        book = json.loads(http("GET", "/api/spots" + ("?" + "&".join(q) if q else "")))
+        if a.get("state"):
+            book["spots"] = [s for s in book["spots"] if s["state"] == a["state"]]
+        book["spots"].sort(key=lambda s: -s["score"])
+        return json.dumps(book, ensure_ascii=False)
+    if name == "pve_spot_history":
+        q = "n=%d" % int(a.get("n", 40))
+        if a.get("spot"):
+            q += "&spot=" + urllib.parse.quote(a["spot"])
+        if a.get("char"):
+            q += "&char=" + urllib.parse.quote(a["char"])
+        return http("GET", "/api/spots/history?" + q)
+    if name == "pve_spot_mark":
+        return http("PUT", "/api/spots/mark?spot=%s&state=%s&min=%d&by=ai" % (urllib.parse.quote(a["spot"]), a["state"], int(a.get("minutes", 30))),
+                    a.get("why", ""))
+    if name == "pve_spot_go":
+        return http("PUT", "/api/ctl?char=" + urllib.parse.quote(a["char"]), "farm_at " + a["spot"].strip())
+    if name == "pve_travel":
+        st = json.loads(http("GET", "/api/file?name=" + urllib.parse.quote(a["char"] + ".pve.json")))
+        book = json.loads(http("GET", "/api/spots?char=" + urllib.parse.quote(a["char"])))
+        me = next((c for c in book.get("chars", []) if c["char"].lower() == a["char"].lower()), {})
+        so, run, mp = st.get("social") or {}, st.get("run") or {}, st.get("map") or {}
+        road = [l for l in (st.get("log") or []) if any(k in l[1] for k in ("[Return]", "[Spot]", "[Flow]", "[Nav]", "[Route]"))][-8:]
+        return json.dumps({"char": a["char"], "goal": so.get("goal") or me.get("going_to"), "arrived": so.get("arrived"),
+                           "going_from": me.get("going_from"), "going_s": me.get("going_s"), "in_spot": me.get("in_spot"),
+                           "map": mp.get("grid"), "area": mp.get("area"), "phase": run.get("phase"), "doing": run.get("what"),
+                           "hop_fail": so.get("hop_fail"), "aden_fail": so.get("aden_fail"), "dead": (st.get("me") or {}).get("dead"),
+                           "at": [(st.get("me") or {}).get(k) for k in ("x", "y", "z")], "road_log": road}, ensure_ascii=False)
     if name == "pve_flow_catalog":
         return http("GET", "/api/flow/catalog")
     if name == "pve_flow_list":

@@ -154,3 +154,22 @@ finishes the mobs on it, then stands and types - and tells the bot what the line
 `watched <dist> <time>`, `pk`. The model: an API key in `cfg\brain.json` (or `ANTHROPIC_API_KEY`), else the
 Claude Code login, else canned lines. Dry run: `python mcp\pve_brain.py --test <char> "line | next line" [nick]`.
 A flow's state survives a script restart (`cfg\<char>.flowst`).
+
+## The spot book: where to farm
+
+A spot = a farm area of a map, id `MAP/k`. The panel watches the bots' state files and keeps per spot:
+kills an hour, time farmed, visits, deaths / player kills, how often it was found taken, the last stranger
+seen in it, who of ours holds it, an avoid mark, how long the road took. `cfg\spots.json` (not committed),
+events in `Logs\spots.log` (a JSON line each).
+
+| HTTP | MCP | what |
+|---|---|---|
+| `GET /api/spots[?char=&map=]` | `pve_spots {char, map, state}` | the book with a score per spot (the higher, the better to go to now) and the live characters |
+| `GET /api/spots/history[?spot=&char=&n=]` | `pve_spot_history` | enter / leave / go / seen / death / pk / avoid / clear, newest first |
+| `PUT /api/spots/mark?spot=&state=avoid\|clear&min=` | `pve_spot_mark` | keep our characters away / forget the mark |
+| ctl `farm_at <best here \| best \| best in A,B \| MAP/k>` | `pve_spot_go {char, spot}` | send a character; another map = its own way (town, gatekeeper, hops) |
+| - | `pve_travel {char}` | the goal, from where, how long, arrived or not, the hop step, failed hops, the road log |
+
+Flow bricks: `do=farm_at ...`, `do=avoid 30m`, `on=arrived`, `on=noway`, `on=slow <kills/h> <time>`.
+The bot asks through `cfg\spot_<tag>.req` and reads `cfg\spot_<tag>.ans`. States: free / taken (a stranger
+seen within 15 min) / ours (another of our characters) / mine / avoid. A map without farm areas has no spots.

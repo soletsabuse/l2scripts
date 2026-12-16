@@ -111,6 +111,22 @@
    "d": "farm round the map's F-spot #k (0-based); 'next' steps to the next star on every entry",
    "def": "next"
   },
+  "farm_at": {
+   "g": "place",
+   "t": "Farm where the book says",
+   "a": "best here | best | best in MAP1,MAP2 | MAP/k",
+   "k": "pick",
+   "def": "best here",
+   "d": "the spot book (Spots page) picks the place: 'best here' = the best free farm area of this map; 'best' = of any map with a way (he flies there); 'best in A,B' = only those maps; 'MAP/k' = that very spot. Spots taken by strangers, held by our other characters or marked avoid are skipped"
+  },
+  "avoid": {
+   "g": "place",
+   "t": "Avoid this spot",
+   "a": "30m | 20m-40m",
+   "k": "num",
+   "def": "30m",
+   "d": "marks the spot he stands in (or was just sent to) as one to keep away from for this long - after a player kill, a watcher, somebody claiming it. Put it BEFORE farm_at in the state he flees to"
+  },
   "town": {
    "g": "place",
    "t": "Town trip",
@@ -164,6 +180,14 @@
    "k": "num",
    "d": "my HP under this many percent",
    "def": "30"
+  },
+  "slow": {
+   "g": "fight",
+   "t": "The spot feeds badly",
+   "a": "kills_per_hour time",
+   "k": "dist_time",
+   "def": "150 5m",
+   "d": "fewer kills an hour than the number, measured this long after he ARRIVED at the area"
   },
   "pk": {
    "g": "people",
@@ -241,6 +265,20 @@
    "a": "",
    "k": "none",
    "d": "he is back on the map: the town trip / the location switch arrived"
+  },
+  "arrived": {
+   "g": "other",
+   "t": "Arrived at the spot",
+   "a": "",
+   "k": "none",
+   "d": "he reached the state's area / spot (the road and the teleports are behind)"
+  },
+  "noway": {
+   "g": "other",
+   "t": "Cannot get there",
+   "a": "",
+   "k": "none",
+   "d": "the way keeps failing: the hops or the town teleport did not work several times in a row"
   },
   "always": {
    "g": "other",
