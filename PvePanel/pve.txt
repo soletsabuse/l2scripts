@@ -2015,7 +2015,7 @@ begin
     PY := CharList(i).Y;
     PZ := CharList(i).Z;
     Dist := Round(User.DistTo(PX, PY, PZ));
-    if Dist > 3000 then continue;
+    if (Dist < 0) or (Dist > 3000) then continue;   // -1 = the host does not know yet
     Nm := Copy(CharList(i).Name, 1, 40);
     if Nm = '' then continue;
     Found := false;
