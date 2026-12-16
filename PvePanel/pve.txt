@@ -6100,6 +6100,9 @@ begin
   for k := 0 to FlowTrN - 1 do begin
     if FlowTrFrom[k] <> FlowCur then continue;
     if FlowTrTo[k] < 0 then continue;
+    // a self-loop on a standing condition (a player near...) re-fired every 500 ms - the bot
+    // machine-gunned "area next" without ever ARRIVING anywhere: a self-loop waits 8 s in the state
+    if (FlowTrTo[k] = FlowCur) and (GetTickCount - FlowEnterAt < 8000) then continue;
     if FlowCondOk(FlowTrCond[k]) then begin
       FlowLastWhy := FlowTrCond[k] + ' -> ' + FlowStId[FlowTrTo[k]];
       Say('[Flow]', FlowStId[FlowCur] + ' -> ' + FlowStId[FlowTrTo[k]] + ' (' + FlowTrCond[k] + ')', 0);
