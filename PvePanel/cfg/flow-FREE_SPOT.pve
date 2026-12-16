@@ -3,16 +3,18 @@ flow=FREE_SPOT
 start=hunt
 
 state=hunt
-do=spot next
-do=radius 1600
+do=area next
 on=taken 1300 -> hunt
-on=cleared 5 -> hunt
+on=cleared 15 -> hunt
 on=pm -> Rest_in_town
+on=kills 100 -> hunt
+on=players 1000 -> hunt
+on=time 60 -> hunt
 
 state=Rest_in_town
 do=town
 do=pause
 on=time 120 -> hunt
 
-pos=hunt 170 120
+pos=hunt 121 291
 pos=Rest_in_town 673 180
