@@ -17,7 +17,7 @@ namespace PvePanel
     static partial class GeoService
     {
         const int RtLegCells = 30;        // a leg at most ~480 units: the server paths a click only that far
-        const int RtMaxNodes = 1500000;   // the walk gives up past this (a runaway box)
+        const int RtMaxNodes = 3500000;   // the walk gives up past this (a runaway box)
         static readonly Dictionary<string, string> RouteDone = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         static void ScanRoutes()
@@ -67,7 +67,7 @@ namespace PvePanel
                 int nodes = 0;
                 // a slim capsule round the straight line first; a detour (a wall, a lake) gets a fat one,
                 // then the game's own step limit - stairs are steeper than the flat-path slope
-                foreach (var (margin, sl) in new[] { (2500, slope), (6500, slope), (6500, 64) })
+                foreach (var (margin, sl) in new[] { (2500, slope), (6500, slope), (6500, 64), (14000, 64), (26000, 64) })
                 {
                     pts = RouteIn(x, y, z, tx, ty, tz, sl, margin, out reached, out nodes);
                     if (reached) break;
@@ -215,7 +215,7 @@ namespace PvePanel
                 }
                 return best;
             }
-            bool LegOk(int a, int b)
+            bool LegOk(int a, int b, int minClr)
             {
                 int ac = nCell[a], ay = ac / w, ax = ac - ay * w, bc = nCell[b], bY = bc / w, bX = bc - bY * w;
                 double dx = bX - ax, dy = bY - ay, ln = Math.Sqrt(dx * dx + dy * dy);
@@ -226,7 +226,7 @@ namespace PvePanel
                     int px = (int)Math.Round(ax + dx * s / steps), py = (int)Math.Round(ay + dy * s / steps);
                     int id = NodeAt(py * w + px, curH);
                     if (id < 0) return false;
-                    if (clr[id] != 0 && clr[id] < 4) return false;
+                    if (clr[id] != 0 && clr[id] < minClr) return false;
                     curH = nH[id];
                 }
                 return Math.Abs(curH - nH[b]) <= 64;
@@ -237,8 +237,14 @@ namespace PvePanel
             {
                 int reach = -1;
                 int far = Math.Min(path.Count - 1, anchor + RtLegCells * 2);
-                for (int k = far; k > anchor; k--)
-                    if (LegOk(path[anchor], path[k])) { reach = k; break; }
+                // off the walls where there is room (4 cells), closer in a tunnel (2), along the wall
+                // itself in a crack (1) - a cave is long: a leg must not shrink to a step for lack of air
+                foreach (int mc in new[] { 4, 2, 1 })
+                {
+                    for (int k = far; k > anchor; k--)
+                        if (LegOk(path[anchor], path[k], mc)) { reach = k; break; }
+                    if (reach >= 0) break;
+                }
                 if (reach < 0) reach = Math.Min(anchor + 6, path.Count - 1);   // a narrow pass / stairs: short hops along the path
                 int id = path[reach], c3 = nCell[id];
                 pts.Add(new[] { bx0 + c3 % w * Cell + Cell / 2, by0 + c3 / w * Cell + Cell / 2, nH[id] });

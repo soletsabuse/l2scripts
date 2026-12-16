@@ -150,7 +150,7 @@ const
   ROAM_MAX_MS       = 40000;
   OFF_MAP_MS        = 20000;     // standing off the map this long with no target -> paused (died and went to town...)
   PATH_REACHED      = 150;
-  ROUTE_WAIT_MS     = 2500;      // the panel's route answer is waited this long (it takes 50-200 ms)
+  ROUTE_WAIT_MS     = 6000;      // the panel's route answer is waited this long (50-200 ms; a long climb through a cave ~1 s)
   ROUTE_REACH       = 130;       // this close to a route point -> the next one (no stop at every point)
   ROUTE_Z           = 120;       // ... and on its floor: the height may differ this much + the distance left
   FLOOR_Z           = 250;       // standing this far above / below a floor = another floor
@@ -3401,6 +3401,21 @@ end;
 
 // the point is inside room k's polygon (even-odd)
 // inside farm area k (A polygon)
+// the area that is HOME: the flow's own, else the first one with a floor - a map of storeys
+// with no flow still farms its storey only and walks there (-1 = none)
+function HomeArea(): integer;
+var k: integer;
+begin
+  result := FlowArea;
+  if (result >= 0) and (result < ArN) then exit;
+  result := -1;
+  for k := 0 to ArN - 1 do
+    if (k <= 23) and (ArZ[k] <> 0) then begin
+      result := k;
+      exit;
+    end;
+end;
+
 function AreaInside(k, X, Y: integer): boolean;
 var i, j, a, b: integer;
   AXv, AYv, BXv, BYv: double;
@@ -3491,7 +3506,7 @@ end;
 
 // a new target: alive, not "never", no champion (skip), on the map / the circle, in range, on our floor, not given up
 function Takeable(i: integer): boolean;
-var NX, NY, NZ, OID, MaxHP: integer;
+var NX, NY, NZ, OID, MaxHP, HA: integer;
   M: TL2Npc;
 begin
   result := false;
@@ -3531,6 +3546,15 @@ begin
   if (EffFarm() = 'rooms') and (RmN > 0) then begin
     result := (CurRoom >= 0) and RmInside(CurRoom, NX, NY);
     if not result then exit;
+  end;
+  // no flow picking areas, but the map's area has a FLOOR: only that storey's mobs (the polygon
+  // covers every level of a cave - the ones under it are not ours)
+  if FlowArea < 0 then begin
+    HA := HomeArea();
+    if (HA >= 0) and (Abs(NZ - ArZ[HA]) > FLOOR_Z) then begin
+      result := false;
+      exit;
+    end;
   end;
   // a flow state farming an AREA: only the mobs INSIDE its polygon (no radius needed)
   if FlowArea >= 0 then begin
@@ -5321,7 +5345,15 @@ var X, Y, Z, k, StartK, Npc, HX, HY, HZ, Tries, D, LastD, Barren, GoalZ: integer
 begin
   Barren := 0;
   result := false;
-  if not SpotPos(X, Y, Z) then begin
+  // the area with a floor is the goal itself: the window's "spot" is only the middle of the
+  // polygon on whatever level we stand on - in a cave that is the wrong storey
+  k := HomeArea();
+  if (k >= 0) and (ArZ[k] <> 0) then begin
+    X := ArAX[k];
+    Y := ArAY[k];
+    Z := ArZ[k];
+  end
+  else if not SpotPos(X, Y, Z) then begin
     PauseRun('the way back: the map has no farm spot (star) and no safe point');
     exit;
   end;
@@ -6653,7 +6685,7 @@ end;
 // ===================== the farm tick =====================
 
 procedure FarmTick();
-var OID, r, RS, RU, RD, UX, UY: integer;
+var OID, r, RS, RU, RD, UX, UY, HA: integer;
   Cut: cardinal;
 begin
   Phase := 'farm';
@@ -6721,14 +6753,15 @@ begin
   if MapOk and (not FarFromMap()) then FlowWentTown := false;   // home again: the flow's trip is over
   // the flow's area is on ANOTHER FLOOR (a tower: one polygon, many storeys): the panel's route
   // takes us up / down the stairs to it - the flat window cannot. Nothing on us first
-  if (FlowArea >= 0) and (FlowArea <= 23) and (FlowArea < ArN) and (ArZ[FlowArea] <> 0) and
-     (Abs(User.Z - ArZ[FlowArea]) > FLOOR_Z) and (GetTickCount >= FloorAt) and (not AnyOnUs()) then begin
+  HA := HomeArea();
+  if (HA >= 0) and (HA <= 23) and (ArZ[HA] <> 0) and (Abs(User.Z - ArZ[HA]) > FLOOR_Z) and
+     (GetTickCount >= FloorAt) and (not AnyOnUs()) then begin
     Phase := 'return';
-    Say('[Flow]', 'area ' + IntToStr(FlowArea) + ' is on another floor (z ' + IntToStr(ArZ[FlowArea]) + ', we stand at ' +
+    Say('[Flow]', 'area ' + IntToStr(HA) + ' is on another floor (z ' + IntToStr(ArZ[HA]) + ', we stand at ' +
       IntToStr(User.Z) + ') - walking there', 0);
-    if not RouteRun(ArAX[FlowArea], ArAY[FlowArea], ArZ[FlowArea], 400, 'to the area ' + IntToStr(FlowArea)) then begin
-      FloorAt := GetTickCount + 20000;       // no way found now: farm where we are, another go later
-      Say('[Flow]', 'no way to the floor of area ' + IntToStr(FlowArea) + ' right now - another go in 20 s', 128);
+    if not RouteRun(ArAX[HA], ArAY[HA], ArZ[HA], 400, 'to the area ' + IntToStr(HA)) then begin
+      FloorAt := GetTickCount + 20000;       // no way found now: another go later
+      Say('[Flow]', 'no way to the floor of area ' + IntToStr(HA) + ' right now - another go in 20 s', 128);
     end;
     Phase := 'farm';
     exit;
