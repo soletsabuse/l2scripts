@@ -131,7 +131,7 @@ namespace PvePanel
                         b.W = int.Parse(f[4]); b.H = int.Parse(f[5]);
                     }
                     else if (raw.StartsWith("R ")) rows.Add(raw.Substring(2));
-                    else if (raw.Length > 2 && "KQFSWNX".IndexOf(raw[0]) >= 0 && raw[1] == ' ') b.Extras.Add(raw.TrimEnd());
+                    else if (raw.Length > 2 && "KQFSWNXA".IndexOf(raw[0]) >= 0 && raw[1] == ' ') b.Extras.Add(raw.TrimEnd());
                 }
             }
             catch (Exception e) when (e is IOException || e is FormatException) { return null; }
