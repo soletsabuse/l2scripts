@@ -422,7 +422,7 @@ let railDraw = null;                               // a rail being drawn
 let ptDrag = null;                                 // a farm spot / the safe point / an own node being dragged
 let bans = [];                                     // graph nodes removed ("X x y"): none is built there
 let rooms = [], spots = [], safe = null, roomDraw = null, roomDrag = null, selRoom = -1;   // map extras
-let fareas = [], fareaDraw = null, fareaDrag = null, selFarea = -1;   // farm areas (A lines): numbered polygons the flows farm by
+let fareas = [], fareaDraw = null, fareaDrag = null, fareaMove = null, selFarea = -1;   // farm areas (A lines): numbered polygons the flows farm by
 let areaDraw = null;                       // the farm-area polygon being clicked (tool Area)
 let zpolys = [], zDrag = null, zMove = null, selZpoly = -1;   // zone polygons (Z lines): the walk areas stay EDITABLE
 let zoneForTag = '';                       // one-click farm zone: the closed Area saves itself as zone_<tag> and binds
@@ -1171,8 +1171,8 @@ function zVertexAt(p) { const R = 8 / scale;
   for (let i = zpolys.length - 1; i >= 0; i--) for (let j = 0; j < zpolys[i].pts.length; j++)
     if (dist(p, zpolys[i].pts[j]) < R) return [i, j];
   return null; }
-function zEdgeAt(p) { const R = 7 / scale;
-  for (let i = zpolys.length - 1; i >= 0; i--) { const pts = zpolys[i].pts;
+function polyEdgeAt(p, arr) { const R = 7 / scale;
+  for (let i = arr.length - 1; i >= 0; i--) { const pts = arr[i].pts;
     for (let j = 0; j < pts.length; j++) { const a = pts[j], b = pts[(j + 1) % pts.length];
       const L2 = (b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]); if (!L2) continue;
       let t = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / L2; t = Math.max(0, Math.min(1, t));
@@ -2187,8 +2187,14 @@ cv.addEventListener('mousedown', e => {
     if (fareaDraw) { if (fareaDraw.pts.length >= 3 && dist(p, fareaDraw.pts[0]) < 10 / scale) { closeFarea(); return; }
       fareaDraw.pts.push([Math.round(p[0]), Math.round(p[1])]); draw(); return; }
     const hv = fareaVertexAt(p); if (hv) { fareaDrag = hv; selFarea = hv[0]; draw(); return; }
+    if (e.shiftKey) {
+      const fe = polyEdgeAt(p, fareas);
+      if (fe) { fareas[fe[0]].pts.splice(fe[1] + 1, 0, [Math.round(p[0]), Math.round(p[1])]);
+        selFarea = fe[0]; fareaDrag = [fe[0], fe[1] + 1]; draw(); return; }
+    }
     const ins = fareas.findIndex(a => ptInPoly(p, a.pts));
-    if (ins >= 0) { selFarea = ins; toast('Farm area ' + ins + ' selected — Delete removes it'); draw(); return; }
+    if (ins >= 0) { selFarea = ins; fareaMove = { i: ins, last: [p[0], p[1]] };
+      toast('Farm area ' + ins + ': drag moves it · corners drag · Shift+click an edge adds a corner · Delete removes it'); draw(); return; }
     fareaDraw = { pts: [[Math.round(p[0]), Math.round(p[1])]], cursor: null }; selFarea = -1; draw(); return;
   }
   if (tool === 'area') {
@@ -2199,7 +2205,7 @@ cv.addEventListener('mousedown', e => {
     const zv = zVertexAt(p);
     if (zv) { selZpoly = zv[0]; zDrag = { zi: zv[0], vi: zv[1], orig: zpolys[zv[0]].pts.map(q => q.slice()) }; draw(); return; }
     if (e.shiftKey) {
-      const ze = zEdgeAt(p);
+      const ze = polyEdgeAt(p, zpolys);
       if (ze) { const orig = zpolys[ze[0]].pts.map(q => q.slice());
         zpolys[ze[0]].pts.splice(ze[1] + 1, 0, [Math.round(p[0]), Math.round(p[1])]);
         selZpoly = ze[0]; zDrag = { zi: ze[0], vi: ze[1] + 1, orig }; draw(); return; }
@@ -2248,6 +2254,9 @@ window.addEventListener('mousemove', e => {
   if (painting) paint([wx(mouse[0]), wy(mouse[1])]);
   if (roomDrag) rooms[roomDrag[0]].pts[roomDrag[1]] = [Math.round(wx(mouse[0])), Math.round(wy(mouse[1]))];
   if (fareaDrag) fareas[fareaDrag[0]].pts[fareaDrag[1]] = [Math.round(wx(mouse[0])), Math.round(wy(mouse[1]))];
+  if (fareaMove) { const fx = wx(mouse[0]), fy = wy(mouse[1]), fdx = fx - fareaMove.last[0], fdy = fy - fareaMove.last[1];
+    fareaMove.last = [fx, fy];
+    for (const q of fareas[fareaMove.i].pts) { q[0] = Math.round(q[0] + fdx); q[1] = Math.round(q[1] + fdy); } }
   if (zDrag) zpolys[zDrag.zi].pts[zDrag.vi] = [Math.round(wx(mouse[0])), Math.round(wy(mouse[1]))];
   if (zMove) { const nx = wx(mouse[0]), ny = wy(mouse[1]), mdx = nx - zMove.last[0], mdy = ny - zMove.last[1];
     zMove.last = [nx, ny];
@@ -2264,6 +2273,7 @@ window.addEventListener('mousemove', e => {
   draw();
 });
 window.addEventListener('mouseup', () => { if (painting) { paintLast = null; infoLine(); dirty(); } pan = null; painting = false; roomDrag = null; if (fareaDrag) { fareaDrag = null; dirty(); fareaAutoSave(); }
+  if (fareaMove) { fareaMove = null; dirty(); fareaAutoSave(); }
   if (zDrag) { const o = zDrag.orig; zDrag = null; zoneRegen(o); }
   if (zMove) { const o = zMove.orig; zMove = null; zoneRegen(o); }
   if (ptDrag) { const d = ptDrag, k = d.kind; ptDrag = null;
@@ -2334,6 +2344,13 @@ $('scriptCopy').onclick = async () => { const t = $('scriptText'); try { await n
 // Rebuild: everything the paint needs at once - the empty margin cut off, the graph (nodes, links), the counts
 $('regen').onclick = () => { if (!grid) { regen(); return; } if (cfgDirty && gridTrim()) dirty(); regen(); geoPreview(); };
 $('zoneBtn').onclick = () => {
+  // a real map already on the screen: the zone is drawn INTO it, no new map, no re-binding -
+  // the one-click fresh zone_<tag> flow stays for an empty screen and the bot's live geo view
+  if (grid && fname && !/^geo_/i.test(fname)) {
+    setTool('area');
+    toast('Draw the zone into THIS map: click the corners, Enter or the first corner closes it. Existing outlines: corners drag, a click inside moves one, Delete removes it');
+    return;
+  }
   const tg = curCharTag();
   if (!tg) { toast('Pick the character on the panel first'); return; }
   startZoneFor(tg);
