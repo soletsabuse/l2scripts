@@ -1069,7 +1069,7 @@ function renderTop() {
   if (runWant) go.append(el('span', { class: 'spin' }), runWant.on ? 'Starting…' : 'Pausing…');
   else go.append(running ? 'Pause' : 'Start');
   go.disabled = !cur;
-  $('mapNote').textContent = 'Map: ' + (cfg.grid || 'none (circle round the start)');
+  $('mapNote').textContent = 'Map: ' + (cfg.grid ? (/^zone_/i.test(cfg.grid) ? 'drawn zone' : cfg.grid) : 'none (circle round the start)');
   $('nRules').textContent = cfg.rules.length || '';
   $('nMobs').textContent = cfg.mobs.filter(m => m.prio !== 3).length || '';
   $('nHuman').textContent = num(cfg.human, 0) ? 'on' : '';
@@ -1091,7 +1091,7 @@ $('go').onclick = async () => {
         if (nm) {
           cfg.grid = nm; cfg.grid_ver = String(Date.now()); cfg.geo = 1; cfg.roam = 1;
           if (mapKWay.grid === nm && mapKWay.way) await setMapWay(mapKWay.way);   // the re-saved zone keeps its way
-          toast('The drawn zone saved as ' + nm + ' — he farms it');
+          toast('The drawn zone is kept — he farms it («Save as…» in the editor gives it a name)');
         }
       }
     } catch (e) {}
@@ -1547,7 +1547,18 @@ window.addEventListener('message', e => {
   if (e.origin !== location.origin || !e.data) return;
   const d = e.data;
   if (d.ev === 'ready') { mapFollow(); mapAutoOpen(); renderMapSide(); }
-  if (d.ev === 'saved') { loadMaps(true); if (d.name && d.name.toLowerCase() === (cfg.grid || '').toLowerCase()) { cfg.grid_ver = String(Date.now()); scheduleSave(); toast('Saved - the bot loads the new ' + d.name);
+  if (d.ev === 'saved') { loadMaps(true);
+    const zn = 'zone_' + cur + '.navgrid';
+    // the nameless drawn zone was saved under a real name: the character moves onto it, the temp file goes away
+    if (d.name && d.from && !/^(geo_|zone_)/i.test(d.name) && d.from.toLowerCase() === zn.toLowerCase() && (cfg.grid || '').toLowerCase() === zn.toLowerCase()) {
+      const keepWay = mapKWay.grid === cfg.grid && mapKWay.way ? mapKWay.way : '';
+      cfg.grid = d.name; cfg.grid_ver = String(Date.now()); scheduleSave(); renderMapSide(); renderTop();
+      fetch('/api/map/delete?name=' + encodeURIComponent(zn), { method: 'PUT', headers: HDR }).then(() => loadMaps(true)).catch(() => {});
+      if (keepWay) setMapWay(keepWay);
+      toast('The drawn zone is now ' + d.name + ' — ' + charLabel(cur) + ' farms on it');
+    }
+    else if (d.name && d.name.toLowerCase() === (cfg.grid || '').toLowerCase()) { cfg.grid_ver = String(Date.now()); scheduleSave();
+      toast('Saved - the bot loads the new ' + (/^zone_/i.test(d.name) ? 'drawn zone' : d.name));
       // an editor opened BEFORE the way was picked saves the map without its K way line: check and put it back
       (async () => {
         const had = mapKWay.grid === cfg.grid ? mapKWay.way : '';
@@ -1563,7 +1574,7 @@ window.addEventListener('message', e => {
     cfg.geo = 1;
     cfg.roam = 1;                 // "no target" walks him to the zone's anchor (and along the corridor to it)
     scheduleSave(); renderMapSide(); renderTop();
-    toast(charLabel(cur) + ' farms the zone ' + d.name + ' with the geodata movement');
+    toast(charLabel(cur) + ' farms the drawn zone — «Save as…» in the editor gives it a name');
     if (keepWay) setMapWay(keepWay);   // the editor re-saved the zone from scratch: its named way goes back in
   }
   if (d.ev === 'opened') renderMapSide();
@@ -1591,10 +1602,10 @@ function renderMapBar() {
   const chip = (cls, text) => el('span', { class: 'chip ' + cls }, el('span', { class: 'dot' }), text);
   if (!g) {
     bar.append(el('span', { class: 'muted', text: 'Active map' }), chip('warn', 'none - the bot farms in a circle round its start'),
-      el('span', { class: 'dim', text: 'pick one on the left (Map of this character, or Use)' }));
+      el('span', { class: 'dim', text: 'pick one on the left in «Map of this character»' }));
     return;
   }
-  bar.append(el('span', { class: 'muted', text: 'Active map' }), el('b', { class: 'mname', text: g }));
+  bar.append(el('span', { class: 'muted', text: 'Active map' }), el('b', { class: 'mname', text: /^zone_/i.test(g) ? 'drawn zone (unsaved — «Save as…» names it)' : g }));
   if (!live()) bar.append(chip('', 'bot off - it loads the map when pve.txt runs'));
   else if (mp && (mp.file || '').toLowerCase() === g.toLowerCase() && mp.ver === cfg.grid_ver)
     bar.append(mp.ok ? chip('ok', 'loaded in the bot · ' + (mp.spots || 0) + ' farm spots' + (mp.safe ? ' · a safe point' : ''))
@@ -1772,11 +1783,12 @@ function renderMapSide() {
   loadMaps();
   renderHops();
   renderWaySel();
-  const ownMaps = maps.own.filter(m => !/^geo_/i.test(m.name));   // the geo windows are the panel's own files
+  const ownMaps = maps.own.filter(m => !/^(geo_|zone_)/i.test(m.name));   // geo windows and nameless drawn zones are the panel's own files
   const sel = $('gridSel'); sel.textContent = '';
   sel.append(el('option', { value: '', text: num(cfg.geo, 0) ? '— no map: geodata movement —' : '— no map: a circle round the start —' }));
   for (const m of ownMaps) sel.append(el('option', { value: m.name, text: m.name }));
-  if (cfg.grid && !ownMaps.some(m => m.name.toLowerCase() === cfg.grid.toLowerCase())) sel.append(el('option', { value: cfg.grid, text: cfg.grid + ' (missing!)' }));
+  if (cfg.grid && !ownMaps.some(m => m.name.toLowerCase() === cfg.grid.toLowerCase()))
+    sel.append(el('option', { value: cfg.grid, text: /^zone_/i.test(cfg.grid) ? '— drawn zone (unsaved) —' : cfg.grid + ' (missing!)' }));
   sel.value = cfg.grid; sel.onchange = () => useMap(sel.value);
   const s = ST(), mp = s && s.map, st = $('mapStat');
   st.className = 'mapstat';
@@ -1815,21 +1827,12 @@ function renderMapSide() {
     box.append(el('div', { class: 'mrow' + (use ? ' use' : '') },
       el('b', { text: m.name + (n && n.src() === 'own' && onScreen === m.name ? '  ✎' : '') }), el('small', { text: kb(m.size) + ' · saved ' + ago(m.mod) + (use ? ' · this character' : '') }),
       el('div', { class: 'acts' },
-        el('button', { class: 'ghost', text: 'Edit', onclick: () => editMap(m.name) }),
-        use ? null : el('button', { text: 'Use', onclick: () => useMap(m.name) }),
-        el('button', { class: 'icon ghost danger', text: '✕', title: 'Delete this map', onclick: () => delMap(m.name) }))));
+        el('button', { class: 'ghost', text: 'Edit', onclick: () => editMap(m.name) }))));
   }
   mapAutoOpen();
   renderMapBar();
 }
 async function editMap(name) { const n = nav(); if (!n) { toast('The editor is loading…'); return; } await n.open(name, 'own'); renderMapSide(); }
-async function delMap(name) {
-  if (!confirm('Delete ' + name + ' from Library\\PvePanel\\Nav? It cannot be undone.')) return;
-  const r = await fetch('/api/map/delete?name=' + encodeURIComponent(name), { method: 'PUT', headers: HDR });
-  if (!r.ok) { toast('Not deleted: ' + await r.text()); return; }
-  if ((cfg.grid || '').toLowerCase() === name.toLowerCase()) useMap('');
-  loadMaps(true); toast('Deleted ' + name);
-}
 $('gridEdit').onclick = () => { if (cfg.grid) editMap(cfg.grid); };
 $('gridReload').onclick = () => { cfg.grid_ver = String(Date.now()); scheduleSave(); toast('The bot loads the map again'); };
 $('mapNew').onclick = () => { const n = nav(); if (n) n.newMap(); };

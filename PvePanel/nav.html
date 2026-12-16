@@ -229,15 +229,17 @@
     .fld > label + * { grid-column: 1; } .fld .h { grid-column: 1; } #rooms { width: calc(100% - 24px); } }
   /* ===== PvePanel ===== */
   #cfgBtn { display: none !important; }
-  #openBox > div { width: min(760px, calc(100vw - 40px)); max-height: calc(100vh - 60px); display: flex; flex-direction: column; }
-  #openList { overflow: auto; padding: 4px 2px; display: grid; gap: 12px; }
-  #openList h5 { margin: 4px 0 6px; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
-  #openList .mrow { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); margin-bottom: 4px; }
-  #openList .mrow:hover { border-color: var(--line2); }
-  #openList .mrow b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  #openList .mrow span { color: var(--muted); font-size: 12px; white-space: nowrap; }
-  #openList .none { color: var(--dim); font-size: 12px; padding: 4px 8px; }
+  #openBox > div, #saveBox > div { width: min(760px, calc(100vw - 40px)); max-height: calc(100vh - 60px); display: flex; flex-direction: column; }
+  #openList, #saveList { overflow: auto; padding: 4px 2px; display: grid; gap: 12px; }
+  #openList h5, #saveList h5 { margin: 4px 0 6px; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+  #openList .mrow, #saveList .mrow { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); margin-bottom: 4px; }
+  #openList .mrow:hover, #saveList .mrow:hover { border-color: var(--line2); }
+  #openList .mrow b, #saveList .mrow b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  #openList .mrow span, #saveList .mrow span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  #openList .none, #saveList .none { color: var(--dim); font-size: 12px; padding: 4px 8px; }
   #openList input[type=search] { width: 100%; }
+  #saveList .name input { flex: 1; }
+  #saveList .name { border-color: var(--line2); }
   #trailR { width: 58px; }
   #sub button.live.paint { border-color: #3ddc84; color: #3ddc84; }
 </style>
@@ -308,6 +310,10 @@
 <div id="openBox" class="modal"><div>
   <header><b>Open a map</b><button id="openClose" class="icon ghost" data-ic="close" title="Close (Esc)"></button></header>
   <div id="openList"></div>
+</div></div>
+<div id="saveBox" class="modal"><div>
+  <header><b>Save the map as…</b><span class="muted">into Library\PvePanel\Nav</span><button id="saveClose" class="icon ghost" data-ic="close" title="Close (Esc)"></button></header>
+  <div id="saveList"></div>
 </div></div>
 <div id="help" class="modal"><div>
   <header><b>How to use</b><button id="helpClose" class="icon ghost" data-ic="close" title="Close (Esc)"></button></header>
@@ -406,6 +412,8 @@ function layoutTop() { const h = $('top').offsetHeight;
 const cv = $('cv'), ctx = cv.getContext('2d'), TILE = 32768;
 let zone = null, strokes = [], seeds = [], grid = null, graph = null, gridImg = null;
 let fname = 'map';
+// what the screen calls the file: a zone_<tag> is the panel's nameless draft, its file name is never shown
+const dispName = () => !fname ? 'no map' : /^zone_/i.test(fname) ? 'drawn zone (unsaved)' : fname + '.navgrid';
 let scale = 0.004, ox = 0, oy = 0, dpr = 1, level = '', tool = 'brush', color = 'good', route = { a: null, b: null, path: null };
 let history = [], mouse = null, leak = null;
 let unodes = [];                                   // own graph nodes ("N x y")
@@ -857,7 +865,7 @@ function infoLine() {
     s += ' · <b>graph</b> ' + graph.nodes.length + ' nodes / ' + graph.edges.length + ' links';
     if (c > 1) s += ' · <span class="warn">the graph is ' + c + ' unlinked parts — a passage is blocked or too narrow somewhere</span>'; }
   else s += ' · <span class="warn">changed — press Rebuild</span>';
-  $('info').innerHTML = s; $('fileName').textContent = fname + '.navgrid';
+  $('info').innerHTML = s; $('fileName').textContent = dispName();
 }
 
 // ===== files =====
@@ -1613,7 +1621,7 @@ function mk(tag, props, ...kids) { const e = document.createElement(tag); if (pr
 function dirty() { cfgDirty = true; $('save').classList.add('dirty'); const s = $('cfgSave'); if (s) s.classList.add('dirty'); cfgChips(); cfgCounts(); }
 // saved / a new map loaded: no unsaved changes; the file name in the top bar
 function setClean() { cfgDirty = false; $('save').classList.remove('dirty'); const s = $('cfgSave'); if (s) s.classList.remove('dirty');
-  $('fileName').textContent = fname + '.navgrid'; }
+  $('fileName').textContent = dispName(); }
 function btn(ic, text, fn, cls) { const b = mk('button', { class: cls || '', onclick: fn }); b.innerHTML = icon(ic) + '<span>' + text + '</span>'; return b; }
 function fieldUi(f) {
   if (f.type === 'map') {
@@ -1868,7 +1876,7 @@ function cfgSpy() {
 }
 function cfgUi() {
   const box = $('cfg'), old = box.querySelector('main'), keep = old ? old.scrollTop : 0; box.innerHTML = '';
-  const nav = mk('aside', null, mk('div', { class: 'ttl' }, mk('b', { text: 'Settings' }), mk('span', { class: 'muted', text: fname + '.navgrid' })));
+  const nav = mk('aside', null, mk('div', { class: 'ttl' }, mk('b', { text: 'Settings' }), mk('span', { class: 'muted', text: dispName() })));
   const main = mk('main');
   const search = mk('input', { type: 'search', placeholder: 'Filter settings…', spellcheck: false }); search.value = cfgQuery;
   const sbox = mk('label', { class: 'search' }, search); sbox.insertAdjacentHTML('afterbegin', icon('search'));
@@ -1877,7 +1885,7 @@ function cfgUi() {
   imp.insertAdjacentHTML('afterbegin', icon('import') + '<span>Import .txt</span>');
   const sv = btn('save', 'Save .navgrid', save, 'primary' + (cfgDirty ? ' dirty' : '')); sv.id = 'cfgSave';
   main.append(mk('div', { class: 'head' }, btn('back', 'Map', () => cfgShow(false), 'ghost'), mk('h1', { text: 'Farm settings' }),
-    mk('span', { class: 'fn', text: fname + '.navgrid' }), sbox, imp, btn('code', 'Bot script', showScript), sv));
+    mk('span', { class: 'fn', text: dispName() }), sbox, imp, btn('code', 'Bot script', showScript), sv));
   main.append(mk('div', { class: 'chips', id: 'cfgChips' }));
   const cards = mk('div', { class: 'cards' });
   CARDS.forEach((c, i) => {
@@ -2321,7 +2329,7 @@ async function openFromPanel(name, src, quiet) {
     curSrc = src;
     if (quiet) {}
     else if (src === 'lib') { dirty(); toast(name + ' from Library\\Nav — Save puts a copy into PvePanel\\Nav (the old file stays as it is)'); }
-    else toast('Opened ' + name);
+    else toast('Opened ' + (/^zone_/i.test(name) ? 'the drawn zone' : name));
   } else if (src === 'zone') { curSrc = curSrc || ''; dirty(); toast('Zone ' + name + ' — paint it right, Rebuild, Save'); }
   else { dirty(); toast(name + ' added to the map'); }
   postUp({ ev: 'opened', name: isGrid ? name : '', src: curSrc });
@@ -2362,7 +2370,7 @@ async function openPanelDialog() {
   const nb = document.createElement('b'); nb.textContent = 'A new empty map'; const ni = document.createElement('span'); ni.textContent = 'paint it, or paint your run';
   const no = document.createElement('button'); no.textContent = 'New'; no.onclick = () => { if (newMapPanel()) $('openBox').style.display = 'none'; };
   nw.append(nb, ni, no); box.append(nw);
-  sec('PvePanel maps (Library\\PvePanel\\Nav)', m.own, 'own', 'Open');
+  sec('PvePanel maps (Library\\PvePanel\\Nav)', m.own.filter(x => !/^zone_/i.test(x.name)), 'own', 'Open');
   sec('Old maps (Library\\Nav) — opened read only, Save makes a PvePanel copy', m.lib.filter(x => /\.navgrid$/i.test(x.name)), 'lib', 'Open');
   sec('Bot zones (Library\\Zones) — the start of a new map', m.zones, 'zone', 'Open');
   sec('Runs (.navtrace of Library\\Nav) — a guide line on the map', m.lib.filter(x => /\.navtrace$/i.test(x.name)), 'lib', 'Add');
@@ -2372,10 +2380,11 @@ async function savePanel(asName) {
   if (typeof asName !== 'string') asName = '';          // a button click hands the event in here
   if (!grid) { toast('Nothing to save: paint the map first'); return false; }
   let name = asName || (curSrc === 'own' ? fname : '');
-  if (!name) { name = prompt('Save the map as (into Library\\PvePanel\\Nav):', fname || 'MY_SPOT'); if (!name) return false; }
+  if (!name) { saveAsDialog(); return false; }
   name = name.trim().replace(/\.navgrid$/i, '').replace(/[^A-Za-z0-9 _.-]/g, '_').slice(0, 52);
   if (!name) return false;
   if (/^geo_/i.test(name)) { toast('geo_* is the bot\'s live view — Save as… under another name (or Farm zone for a zone)'); return false; }
+  if (asName && /^zone_/i.test(name)) { toast('zone_* is the panel\'s own draft — pick another name'); return false; }
   if (curSrc !== 'own' || name !== fname) {
     try { const m = await pveJson('/api/maps'); if (m.own.some(x => x.name.toLowerCase() === (name + '.navgrid').toLowerCase()) && !confirm(name + '.navgrid is in PvePanel\\Nav already. Replace it?')) return false; } catch (e) {}
   }
@@ -2384,9 +2393,10 @@ async function savePanel(asName) {
   try { r = await fetch('/api/map?name=' + encodeURIComponent(name + '.navgrid'), { method: 'PUT', headers: PVE_HDR, body: gridText() }); }
   catch (e) { toast('Not saved: ' + e.message); return false; }
   if (!r.ok) { toast('Not saved: ' + await r.text()); return false; }
+  const from = curSrc === 'own' && fname && fname !== name ? fname + '.navgrid' : '';   // a Save as…: the panel may move the character off the old file
   fname = name; curSrc = 'own'; setClean(); draftClear();
-  toast('Saved ' + name + '.navgrid (Library\\PvePanel\\Nav)');
-  postUp({ ev: 'saved', name: name + '.navgrid' });
+  toast(/^zone_/i.test(name) ? 'The drawn zone is kept — «Save as…» gives it a name' : 'Saved ' + name + '.navgrid (Library\\PvePanel\\Nav)');
+  postUp({ ev: 'saved', name: name + '.navgrid', from });
   return true;
 }
 // live: every bot running pve.txt writes Library\PvePanel\Nav\<nick>.navlive; the panel serves the fresh ones
@@ -2465,7 +2475,7 @@ dirty = function () { dirty0(); draftT = 0; draftSoon(); };
 async function draftOffer() {
   const d = await idb('readonly', st => st.get('pveDraft'));
   if (!d || !d.text) return;
-  if (!confirm('There is an unsaved map' + (d.name ? ' «' + d.name + '»' : '') + ' from ' + new Date(d.at).toLocaleString() + '. Restore it?')) { draftClear(); return; }
+  if (!confirm('There is an unsaved map' + (d.name ? ' «' + (/^zone_/i.test(d.name) ? 'drawn zone' : d.name) + '»' : '') + ' from ' + new Date(d.at).toLocaleString() + '. Restore it?')) { draftClear(); return; }
   grid = null; zone = null; strokes = [];
   await load([new File([d.text], (d.name || 'draft') + '.navgrid', { type: 'text/plain' })]);
   fname = d.name || ''; curSrc = d.src || ''; dirty();
@@ -2485,7 +2495,7 @@ function startZoneFor(tag) {
   if (!newMapPanel()) return false;
   zoneForTag = String(tag || '').replace(/[^A-Za-z0-9_-]/g, '_');
   fname = 'zone_' + zoneForTag;
-  $('fileName').textContent = fname + ' (farm zone)';
+  $('fileName').textContent = 'drawn zone (unsaved)';
   $('cell').value = 40;
   cfg.geo = '1';                           // a farm zone IS the geo mode: the map says so itself (K geo)
   if (!cv0('geo_slope')) cfg.geo_slope = '40';
@@ -2503,16 +2513,42 @@ window.navApi = {
 };
 save = savePanel; openFiles = openPanelDialog;
 $('save').onclick = () => savePanel();
-$('saveAs').onclick = () => {
+// Save as…: a proper dialog — the name, and the maps already saved (a click takes a name over)
+async function saveAsDialog() {
   if (!grid) { toast('Nothing to save: paint the map first'); return; }
-  const name = prompt('Save a copy as (into Library\\PvePanel\\Nav):', fname && !/^geo_/i.test(fname) ? fname + '_v2' : 'MY_SPOT');
-  if (name) savePanel(name);
-};
+  const box = $('saveList'); box.innerHTML = '<div class="none">Loading…</div>'; $('saveBox').style.display = 'grid';
+  let own = [];
+  try { own = (await pveJson('/api/maps')).own.filter(x => !/^(geo_|zone_)/i.test(x.name)); } catch (e) {}
+  box.innerHTML = '';
+  const row = document.createElement('div'); row.className = 'mrow name';
+  const inp = document.createElement('input'); inp.type = 'text'; inp.spellcheck = false;
+  inp.placeholder = /^zone_/i.test(fname) ? 'A name for the drawn zone, e.g. ' + (curCharTag() || 'MY') + '_SPOT' : 'The new map name';
+  inp.value = fname && !/^(geo_|zone_)/i.test(fname) ? fname + '_v2' : '';
+  const go = document.createElement('button'); go.textContent = 'Save'; go.className = 'primary';
+  const doSave = async () => { const n = inp.value.trim(); if (!n) { inp.focus(); return; }
+    if (await savePanel(n)) $('saveBox').style.display = 'none'; };
+  go.onclick = doSave; inp.onkeydown = e => { if (e.key === 'Enter') doSave(); };
+  row.append(inp, go); box.append(row);
+  const s = document.createElement('div'); const h = document.createElement('h5');
+  h.textContent = own.length ? 'Maps already saved — a click takes the name (saving replaces that map)' : 'No saved maps yet';
+  s.append(h);
+  for (const it of own.slice(0, 200)) {
+    const r = document.createElement('div'); r.className = 'mrow'; r.style.cursor = 'pointer';
+    const b = document.createElement('b'); b.textContent = it.name.replace(/\.navgrid$/i, '');
+    const i = document.createElement('span'); i.textContent = kb(it.size) + ' · ' + ago(it.mod);
+    r.onclick = () => { inp.value = it.name.replace(/\.navgrid$/i, ''); inp.focus(); };
+    r.append(b, i); s.append(r);
+  }
+  box.append(s); inp.focus(); inp.select();
+}
+$('saveAs').onclick = () => saveAsDialog();
+$('saveClose').onclick = () => $('saveBox').style.display = 'none';
+$('saveBox').addEventListener('mousedown', e => { if (e.target.id === 'saveBox') $('saveBox').style.display = 'none'; });
 $('open').onclick = openPanelDialog;
 $('liveBtn').onclick = () => liveSet(!liveOn);
 $('openClose').onclick = () => $('openBox').style.display = 'none';
 $('openBox').addEventListener('mousedown', e => { if (e.target.id === 'openBox') $('openBox').style.display = 'none'; });
-window.addEventListener('keydown', e => { if (e.key === 'Escape') $('openBox').style.display = 'none'; });
+window.addEventListener('keydown', e => { if (e.key === 'Escape') { $('openBox').style.display = 'none'; $('saveBox').style.display = 'none'; } });
 $('fileName').textContent = 'no map';
 liveSet(true);
 draftOffer();
