@@ -1,8 +1,8 @@
 # PvePanel settings of botSlayer - written by the panel (pve.html); pve.txt reads them all the time
 run=1
-run_id=1797397116218
+run_id=1797403848227
 grid=IOP_EAST_PVE_FARM.navgrid
-grid_ver=1797397228724
+grid_ver=1797407613363
 spam_ms=100
 target_range=1600
 see_first=1
