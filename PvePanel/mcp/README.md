@@ -33,3 +33,10 @@ Poll `pve_state` of every char every 20-60 s. A stranger shows up in `players` �
 bag, a dead bot — all visible in the same json; `say` your reasoning into the bot's log so the
 human can follow. The flows themselves (states + transitions) are plain text in `flow-*.pve` —
 the agent may design new ones with `pve_put_file`.
+
+## Scouting tools
+
+`pve_look` (the compact picture - poll this), `pve_go` (walk to a point), `pve_zones` (farm zones from the
+mob sightings the panel piles up in `cfg\scout.json`), `pve_areas` / `pve_area_add` (the farm areas of a map).
+The playbook is in `PvePanel\AI_API.md`, section "Scouting". A running Claude Code session must be restarted
+to see tools added to this server.

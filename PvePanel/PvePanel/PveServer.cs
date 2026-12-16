@@ -493,6 +493,21 @@ namespace PvePanel
                     await Reply(s, 200, txt, "text/plain; charset=utf-8");
                     return;
                 }
+                case "/api/zones":
+                {
+                    // the farm zones the bots' mob sightings add up to (within r of x y; no x y = all)
+                    int P(string k, int d) { return q.TryGetValue(k, out var v) && int.TryParse(v, out var n) ? n : d; }
+                    await Reply(s, 200, ScoutService.ZonesJson(P("x", 0), P("y", 0), P("r", 0)), "application/json; charset=utf-8");
+                    return;
+                }
+                case "/api/areas":
+                {
+                    // the farm areas a map has: ?map=NAME.navgrid
+                    var mn = q.TryGetValue("map", out var mv) ? mv : "";
+                    if (!OwnMapRe.IsMatch(mn)) { await Reply(s, 400, "bad map"); return; }
+                    await Reply(s, 200, ScoutService.AreasJson(Path.Combine(Paths.NavDir, mn)), "application/json; charset=utf-8");
+                    return;
+                }
                 case "/api/route":
                 {
                     // a route over the geodata layers (floors included): the same answer the bot gets
@@ -548,6 +563,37 @@ namespace PvePanel
                     await Reply(s, 200, "bye");
                     Quit();
                     return;
+                case "/api/area":
+                {
+                    // a farm area into a map (made when missing): ?map=NAME.navgrid[&char=tag], body "z x y x y ..."
+                    var mn = q.TryGetValue("map", out var mv) ? mv : "";
+                    if (!OwnMapRe.IsMatch(mn) || mn.StartsWith("geo_", StringComparison.OrdinalIgnoreCase)) { await Reply(s, 400, "bad map"); return; }
+                    int ak = ScoutService.AddArea(Path.Combine(Paths.NavDir, mn), Encoding.UTF8.GetString(body), out var aerr);
+                    if (ak < 0) { await Reply(s, 400, aerr); return; }
+                    // the character farming this map takes the new area with its next window
+                    var ctag = q.TryGetValue("char", out var cv) ? cv : "";
+                    if (Regex.IsMatch(ctag, @"^[A-Za-z0-9_-]{1,40}$"))
+                    {
+                        var cf = Path.Combine(Paths.CfgDir, ctag + ".pve");
+                        try
+                        {
+                            if (File.Exists(cf))
+                            {
+                                var cl = File.ReadAllLines(cf).ToList();
+                                if (cl.Exists(l => l.Equals("grid=" + mn, StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    var gi = cl.FindIndex(l => l.StartsWith("grid_ver=", StringComparison.OrdinalIgnoreCase));
+                                    var gv = "grid_ver=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                                    if (gi >= 0) cl[gi] = gv; else cl.Add(gv);
+                                    File.WriteAllLines(cf, cl);
+                                }
+                            }
+                        }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+                    }
+                    await Reply(s, 200, "{\"area\":" + ak + "}", "application/json; charset=utf-8");
+                    return;
+                }
                 case "/api/ctl":
                 {
                     // the AI / outside controller: ?char=<tag>, the body = ONE command.

@@ -33,6 +33,9 @@ The bots re-read their files every 1-3 s, so every effect lands within a few sec
 |---|---|
 | `goto <state>` | jump the flow to that state (the char must have a flow bound) |
 | `spot <k>` | farm round the map's F-spot #k (0-based) right now |
+| `go <x> <y> [z]` | walk to a point by the panel's route; the answer in `ctl.msg`: arrived / not reached |
+| `area <k>` | farm inside the map's farm area #k |
+| `scout 1` / `scout 0` | no farming, wait for `go` / farm again |
 | `tell <nick> <text>` | a REAL private message into the game — the way to answer a human |
 | `chat <text>` | a REAL line into the white (general) chat |
 | `say <text>` | a line into the bot's log only (for tracing your decisions) |
@@ -54,6 +57,35 @@ range `60-120` / `1m-3m` — a fresh random draw on every state entry. Moving to
 `do=loc <name>` switches the whole location (map, way, geo — and its `preset=` fight profile
 when the loc file names one); `do=preset <name>` switches just the fight profile. A typical
 "the spot is taken" escape: `do=town` + `do=loc OTHER` in a travel state, `on=back -> hunt`.
+
+## Scouting: the bot finds its own farm zones
+
+The loop a controller runs (through the MCP tools; every step is one cheap call):
+
+1. `pve_look <char>` - the compact picture (a few hundred tokens): what it does, hp, where it stands,
+   strangers, mob kinds (how many, how many on its own level), the nearest mobs with coordinates,
+   who has been around, what was said to it, the answer to your last command. Poll THIS, not the
+   full state.
+2. Explore: `pve_ctl "scout 1"` (no farming - it waits for you and fights only what hits it), then
+   `pve_go x y z` to walk somewhere. The walk goes by the panel's route: floors, caves, long detours.
+   Poll `pve_look` until `ctl.msg` starts with `arrived` / `not reached`. Pick the next point from
+   what you see: toward mob kinds worth farming, away from strangers, into unseen ground.
+3. While it walks, the panel remembers every mob every bot sees. `pve_zones [x y r]` returns what the
+   sightings add up to: clusters of mob spots on one level - the middle, the level `z`, the mob kinds,
+   how many spots, how long ago seen, and a ready polygon.
+4. Keep the zones you like: `pve_area_add map poly z [char]` writes one into a map as a numbered farm
+   area (the map is created when missing). Bind the map with `pve_set_key char grid NAME.navgrid` and
+   `geo` = `1`. `pve_areas map` lists what a map has.
+5. Farm: `pve_ctl "scout 0"`, then either `pve_ctl "area k"` (you pick the area) or bind a flow with
+   `do=area next` and `on=taken 1300 -> ...` (the bot walks the areas itself and leaves a taken one).
+
+Choosing a FREE zone: `strangers` and `encounters` in `pve_look` say who stands where and who keeps
+coming back; keep your own notes between sessions in a file (`pve_put_file ai-notes.pve`).
+
+Talking: `pms` are private messages to the bot, `says` are white-chat lines of players standing next
+to it. Answer when a person would - a direct question, a second ping - with `pve_ctl "tell <nick>
+<text>"` or `pve_ctl "chat <text>"`. Short, in the language you were addressed in, never at once
+every time. Server announces and ads are filtered out before they reach you.
 
 ## Geodata
 

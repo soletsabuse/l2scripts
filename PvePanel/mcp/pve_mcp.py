@@ -38,7 +38,10 @@ TOOLS = [
     {
         "name": "pve_ctl",
         "description": ("Command a character. One of: 'goto <state>' (jump its flow to that state), "
-                        "'spot <k>' (farm round the map's F-spot #k), 'say <text>' (trace a line into its log), "
+                        "'spot <k>' (farm round the map's F-spot #k), 'area <k>' (farm inside farm area #k), "
+                        "'go <x> <y> [z]' (walk there), 'scout 1|0' (no farming, wait for go / farm again), "
+                        "'tell <nick> <text>' (a REAL private message - answer a human), 'chat <text>' (a REAL "
+                        "white-chat line), 'say <text>' (trace a line into its log), "
                         "'run 1' / 'run 0' (start / pause the farm). Then poll pve_state until ctl.seq matches "
                         "the returned seq - ctl.ok / ctl.msg say what happened."),
         "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}, "command": {"type": "string"}},
@@ -86,6 +89,53 @@ TOOLS = [
                         "required": ["hwnd", "action"]},
     },
     {
+        "name": "pve_look",
+        "description": ("START HERE each turn: a COMPACT picture of one character (a few hundred tokens instead "
+                        "of the 14 KB full state). What it does now, hp, where it stands, its flow state, the answer "
+                        "to your last command, the strangers near it, the mob kinds around with counts and the "
+                        "nearest ones with coordinates, who has been around lately (encounters), what was SAID "
+                        "to it: the last private messages (pms) and white-chat lines of players next to it (says), "
+                        "and the last few log lines. Use pve_state only when you need the skills / items / buffs."),
+        "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}}, "required": ["char"]},
+    },
+    {
+        "name": "pve_go",
+        "description": ("Walk a character to a point by the panel's route (floors, caves and detours included); "
+                        "what attacks it on the way is fought. z = 0 when the level is not known. It is a ctl "
+                        "command: the walk takes time - poll pve_look until ctl.msg says 'arrived' / 'not "
+                        "reached'. A newer command cuts the walk short. For exploring send pve_ctl 'scout 1' "
+                        "first (no farming, it waits for go), 'scout 0' to farm again."),
+        "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}, "x": {"type": "integer"},
+                                                           "y": {"type": "integer"}, "z": {"type": "integer"}},
+                        "required": ["char", "x", "y"]},
+    },
+    {
+        "name": "pve_zones",
+        "description": ("The farm zones the bots' mob sightings add up to: clusters of mob spots on one level, "
+                        "each with its middle, level z, mob kinds, how many spots and how long ago it was seen, "
+                        "and a ready polygon. The panel remembers every mob every bot has seen, across restarts. "
+                        "Give x y r to look only round a point; nothing = everything known."),
+        "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"},
+                                                           "r": {"type": "integer"}}, "required": []},
+    },
+    {
+        "name": "pve_areas",
+        "description": "The farm areas a map already has: number k, level z, middle, polygon. map = 'NAME.navgrid'.",
+        "inputSchema": {"type": "object", "properties": {"map": {"type": "string"}}, "required": ["map"]},
+    },
+    {
+        "name": "pve_area_add",
+        "description": ("Write a farm area into a map (the map is created when it is not there - the areas are "
+                        "the boundary of the geodata movement). poly = the corners x,y,x,y,... (take it from "
+                        "pve_zones), z = its level (0 = any). Returns the area's number k. Give char to make "
+                        "that character reload the map at once. Then 'area k' via pve_ctl farms it, or a flow "
+                        "with 'area next' walks them all and leaves a taken one."),
+        "inputSchema": {"type": "object", "properties": {"map": {"type": "string"}, "z": {"type": "integer"},
+                                                           "poly": {"type": "array", "items": {"type": "integer"}},
+                                                           "char": {"type": "string"}},
+                        "required": ["map", "poly"]},
+    },
+    {
         "name": "pve_geo_window",
         "description": ("A walkability window cut from the PTS geodata around a point: rows of '.' (walk), "
                         "',' (seen only), '#' (wall). For route sanity checks. half <= 8000."),
@@ -95,6 +145,43 @@ TOOLS = [
                         "required": ["x", "y"]},
     },
 ]
+
+
+def look(d):
+    """The compact picture of a character for a controller: only what a decision needs."""
+    me, run = d.get("me", {}), d.get("run", {})
+    ux, uy, uz = me.get("x", 0), me.get("y", 0), me.get("z", 0)
+    around = d.get("around") or []
+
+    def dist(m):                         # 3D: a cave shows the mobs of every level, one over another
+        return int(((m[2] - ux) ** 2 + (m[3] - uy) ** 2 + (m[4] - uz) ** 2) ** 0.5)
+    kinds = {}
+    for m in around:
+        mine = abs(m[4] - uz) <= 250     # on my level
+        k = kinds.setdefault(m[1], [0, 0, 10 ** 9])
+        k[0] += 1
+        k[1] += 1 if mine else 0
+        k[2] = min(k[2], dist(m))
+    near = sorted(around, key=dist)[:8]
+    out = {
+        "char": d.get("char"),
+        "on": run.get("on"), "doing": run.get("what"), "phase": run.get("phase"), "kills": run.get("kills"),
+        "hp": me.get("hp"), "dead": me.get("dead"), "at": [ux, uy, me.get("z", 0)],
+        "map": (d.get("map") or {}).get("msg"), "areas": (d.get("map") or {}).get("areas"),
+        "flow": d.get("flow"),
+        "ctl": d.get("ctl"),
+        "strangers": [{"name": p["name"], "dist": p["dist"], "at": [p.get("x"), p.get("y"), p.get("z")]}
+                      for p in (d.get("players") or []) if not p.get("member")],
+        "mob_kinds": [{"name": n, "count": c, "on_my_level": lv, "nearest": dd}
+                      for n, (c, lv, dd) in sorted(kinds.items(), key=lambda kv: -kv[1][0])],
+        "mobs_near": [{"name": m[1], "at": [m[2], m[3], m[4]], "dist": dist(m), "hp": m[5]} for m in near],
+        "encounters": d.get("encounters") or [],
+        "pms": d.get("pms") or [],
+        "says": d.get("says") or [],
+        "alert": run.get("alert"),
+        "log": [s for _, s in (d.get("log") or []) if "[Geo]" not in s and "Loading geo" not in s and "[Map] geo" not in s][-6:],
+    }
+    return json.dumps(out, ensure_ascii=False)
 
 
 def call(name, a):
@@ -136,6 +223,23 @@ def call(name, a):
         import time
         cmd = "%d|%s|%d" % (int(time.time() * 1000), act, int(a["hwnd"]))
         return http("PUT", "/api/wincmd", cmd)
+    if name == "pve_look":
+        return look(json.loads(http("GET", "/api/file?name=" + urllib.parse.quote(a["char"] + ".pve.json"))))
+    if name == "pve_go":
+        return http("PUT", "/api/ctl?char=" + urllib.parse.quote(a["char"]),
+                    "go %d %d %d" % (int(a["x"]), int(a["y"]), int(a.get("z", 0))))
+    if name == "pve_zones":
+        return http("GET", "/api/zones?x=%d&y=%d&r=%d" % (int(a.get("x", 0)), int(a.get("y", 0)), int(a.get("r", 0))))
+    if name == "pve_areas":
+        return http("GET", "/api/areas?map=" + urllib.parse.quote(a["map"]))
+    if name == "pve_area_add":
+        poly = [int(v) for v in a["poly"]]
+        if len(poly) < 6 or len(poly) % 2:
+            raise ValueError("poly = x,y pairs, 3 corners at least")
+        q = "/api/area?map=" + urllib.parse.quote(a["map"])
+        if a.get("char"):
+            q += "&char=" + urllib.parse.quote(a["char"])
+        return http("PUT", q, " ".join(str(v) for v in [int(a.get("z", 0))] + poly))
     if name == "pve_geo_window":
         q = "x=%d&y=%d&z=%s&half=%d&slope=40" % (a["x"], a["y"], str(a.get("z", "auto")), a.get("half", 2000))
         return http("GET", "/api/geowin?" + q)

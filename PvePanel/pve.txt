@@ -481,6 +481,13 @@ var
   EncDist: array[0..15] of integer;         // the closest they came
   EncN: integer;
   PmFrom, PmText: array[0..4] of string;    // the last PMs (the AI reads them and answers via ctl tell)
+  SayFrom, SayText: array[0..7] of string;  // the last white-chat lines of players NEAR us (the AI's ears)
+  SayAt: array[0..7] of cardinal;
+  SayDist: array[0..7] of integer;
+  SayN: integer;
+  ScoutOn: boolean;                         // ctl scout 1: no farming - he goes where he is told and fights only what hits him
+  CtlGoing: boolean;                        // a ctl "go" is walking: a newer command cuts it short
+  CtlBased: boolean;                        // the command file was looked at once (what lay there before is no command)
   PmAt: array[0..4] of cardinal;
   PmLogN: integer;
   // the state's overrides ("as the settings" when unset) - the do= lines fill them on enter
@@ -657,7 +664,35 @@ begin
     if n >= 20 then break;
     if n > 0 then result := result + ',';
     result := result + '{"name": ' + JStr(Copy(CharList(i).Name, 1, 40)) + ', "dist": ' + IntToStr(D) +
-      ', "member": ' + JBool(CharList(i).IsMember) + '}';
+      ', "member": ' + JBool(CharList(i).IsMember) + ', "x": ' + IntToStr(PX) + ', "y": ' + IntToStr(PY) +
+      ', "z": ' + IntToStr(PZ) + '}';
+    Inc(n);
+  end;
+  result := result + ']';
+end;
+
+// the live mobs within 3500 with their places: [id, name, x, y, z, hp] - what a scout sees. The
+// panel piles these sightings up and turns the heaps into farm areas
+function AroundJson(): string;
+var i, n, NX, NY, NZ: integer;
+  M: TL2Npc;
+begin
+  result := '[';
+  n := 0;
+  for i := 0 to NpcList.Count - 1 do begin
+    if i >= NpcList.Count then break;
+    if n >= 50 then break;
+    M := NpcList(i);
+    if M = nil then continue;
+    if M.Dead then continue;
+    if not M.Attackable then continue;
+    NX := M.X;
+    NY := M.Y;
+    NZ := M.Z;
+    if User.DistTo(NX, NY, NZ) > 3500 then continue;
+    if n > 0 then result := result + ',';
+    result := result + '[' + IntToStr(M.ID) + ',' + JStr(Copy(M.Name, 1, 40)) + ',' + IntToStr(NX) + ',' + IntToStr(NY) +
+      ',' + IntToStr(NZ) + ',' + IntToStr(M.HP) + ']';
     Inc(n);
   end;
   result := result + ']';
@@ -2131,6 +2166,22 @@ begin
   result := '[' + result + ']';
 end;
 
+// the last white-chat lines of players near us, oldest first
+function SaysJson(): string;
+var i, j, i0: integer;
+begin
+  result := '';
+  i0 := SayN - 8;
+  if i0 < 0 then i0 := 0;
+  for i := i0 to SayN - 1 do begin
+    j := i mod 8;
+    if result <> '' then result := result + ',';
+    result := result + '{"from": ' + JStr(SayFrom[j]) + ', "text": ' + JStr(SayText[j]) + ', "dist": ' + IntToStr(SayDist[j]) +
+      ', "ago_s": ' + IntToStr((GetTickCount - SayAt[j]) div 1000) + '}';
+  end;
+  result := '[' + result + ']';
+end;
+
 // a player (not in the no-alert list) came this close: once per player while he stays
 procedure PlayerTick();
 var i, j, n, OID, PX, PY, PZ, Dist: integer;
@@ -2299,6 +2350,11 @@ begin
       // -2 a party member / an NPC line; -1 the sender is NOT in sight - not "someone near us"
       // (that is how the announces dressed as white chat came knocking)
       if (Dist < 0) or (Dist > CfChatAlert) then continue;
+      SayFrom[SayN mod 8] := Snd;                 // the AI's ears (the state json "says")
+      SayText[SayN mod 8] := Txt;
+      SayAt[SayN mod 8] := GetTickCount;
+      SayDist[SayN mod 8] := Dist;
+      Inc(SayN);
       Alert('[Chat]', Snd + ' (' + IntToStr(Dist) + '): ' + Txt, CHAT_SOUND);
     end;
   end;
@@ -2545,7 +2601,7 @@ begin
       ', "secs": ' + IntToStr((GetTickCount - FlowEnterAt) div 1000) + ', "last": ' + JStr(FlowLastWhy) +
       ', "pause": ' + JBool(FlowPause) + '},')
   else L.Add(' "flow": null,');
-  L.Add(' "ctl": {"seq": ' + JStr(CtlSeq) + ', "ok": ' + JBool(CtlOk) + ', "msg": ' + JStr(CtlMsg) + '},');
+  L.Add(' "ctl": {"seq": ' + JStr(CtlSeq) + ', "ok": ' + JBool(CtlOk) + ', "msg": ' + JStr(CtlMsg) + ', "scout": ' + JBool(ScoutOn) + '},');
   // the chat plumbing laid bare: hist_pm must GROW when a PM comes - if it does not, the host
   // never put the line into History(mtPrivate) and the alert layer has nothing to see
   L.Add(' "chat": {"pm_seen": ' + IntToStr(PmCount) + ', "hist_pm": ' + IntToStr(History.Count(mtPrivate)) +
@@ -2553,6 +2609,8 @@ begin
   // the AI's context: who was around lately, and the last PMs (answer with ctl "tell <nick> <text>")
   L.Add(' "encounters": ' + EncJson() + ',');
   L.Add(' "pms": ' + PmsJson() + ',');
+  L.Add(' "says": ' + SaysJson() + ',');
+  L.Add(' "around": ' + AroundJson() + ',');
   L.Add(' "log": ' + LogJson());
   L.Add('}');
   if (not WriteText(StatePath, L)) and (not StateTold) then begin
@@ -3229,7 +3287,11 @@ begin
     p := Pos('|', S);
     if p > 1 then begin
       Sq := Copy(S, 1, p - 1);
-      if Sq <> CtlSeq then begin
+      if not CtlBased then begin               // the file left from before this start: seen, never run
+        CtlBased := true;
+        CtlSeq := Sq;
+      end
+      else if Sq <> CtlSeq then begin
         CtlSeq := Sq;
         CtlPend := Trim(Copy(S, p + 1, Length(S)));
         CtlOk := false;
@@ -3237,6 +3299,7 @@ begin
       end;
     end;
   end;
+  CtlBased := true;
   L.Free;
 end;
 
@@ -5323,6 +5386,7 @@ begin
       result := true;
       exit;
     end;
+    if CtlGoing and (CtlPend <> '') then exit;   // the controller changed its mind
     D := Dist2D(X, Y);
     // a route that could not END at the goal was walked to its last point and brought us no
     // nearer: this is as close as the geodata lets (the goal stands in a wall / off the ground)
@@ -5360,6 +5424,7 @@ begin
           result := true;
           exit;
         end;
+        if CtlGoing and (CtlPend <> '') then exit;
         if PickHitter() <> 0 then begin
           KillHitters();
           NavStepReset();
@@ -6656,7 +6721,7 @@ end;
 // flow's thread of thought. goto <state> | spot <k> | say <text>
 procedure FlowCtl();
 var W, A, Nick, Txt: string;
-  k: integer;
+  k, GX, GY, GZ: integer;
 begin
   if CtlPend = '' then exit;
   W := LowerCase(Trim(Fld(CtlPend, 0, ' ')));
@@ -6708,6 +6773,39 @@ begin
       CtlOk := true;
       CtlMsg := 'said in the white chat';
     end else CtlMsg := 'chat <text>';
+  end
+  // the scout's legs: walk to a point by the panel's route (floors, caves and all); what hits
+  // us on the way is fought; a newer command cuts the walk short
+  else if W = 'go' then begin
+    GX := FInt(A, 0, ' ', 0);
+    GY := FInt(A, 1, ' ', 0);
+    GZ := FInt(A, 2, ' ', 0);
+    if (GX <> 0) or (GY <> 0) then begin
+      CtlMsg := 'going to ' + IntToStr(GX) + ' ' + IntToStr(GY) + ' ' + IntToStr(GZ);
+      Say('[Ctl]', 'outside: go ' + IntToStr(GX) + ' ' + IntToStr(GY) + ' ' + IntToStr(GZ), 0);
+      CtlGoing := true;
+      if RouteRun(GX, GY, GZ, 200, 'going where the controller said') then begin
+        CtlOk := true;
+        CtlMsg := 'arrived';
+      end
+      else if CtlPend <> '' then CtlMsg := 'cut short by a newer command'
+      else CtlMsg := 'not reached - stopped ' + IntToStr(Dist2D(GX, GY)) + ' short (no way / a stall)';
+      CtlGoing := false;
+      CtlMsg := CtlMsg + ' at ' + IntToStr(User.X) + ' ' + IntToStr(User.Y) + ' ' + IntToStr(User.Z);
+    end else CtlMsg := 'go <x> <y> [z]';
+  end
+  else if W = 'area' then begin
+    if FlowSetArea(A) then begin
+      FlowWantArea := '';
+      CtlOk := true;
+      CtlMsg := 'farming the area ' + IntToStr(FlowArea);
+    end else CtlMsg := 'no area ' + A + ' (the loaded map has ' + IntToStr(ArN) + ')';
+  end
+  else if W = 'scout' then begin
+    ScoutOn := A = '1';
+    CtlOk := true;
+    if ScoutOn then CtlMsg := 'scouting: no farming, waiting for go' else CtlMsg := 'farming again';
+    Say('[Ctl]', 'outside: ' + CtlMsg, 0);
   end
   else CtlMsg := 'unknown command "' + W + '"';
 end;
@@ -6767,6 +6865,11 @@ begin
       end else Say('[Flow]', 'could not reach the town', 128);
       exit;
     end;
+  end;
+  if ScoutOn and (not AnyOnUs()) then begin
+    Phase := 'scout';
+    What := 'scouting: waiting for the controller (ctl go x y z)';
+    exit;
   end;
   if FlowPause and (not AnyOnUs()) then begin
     Phase := 'flow';
