@@ -71,6 +71,10 @@ begin
   // extra names to never target (other players' summons, chests... are skipped by default)
   // AddIgnoreName('Some Mob');
 
+  // mob IDs never targeted / hit / counted (any number of lines)
+  AddIgnoreID(28921);
+  AddIgnoreID(28534);   // nameless NPC (yellow icon) next to the spot: not a mob, the script ran to it and stood
+
   // champions (MaxHP above SetChampionHP): true = never taken as a new target, not run to, not hit by
   // our AoE - fought only when the champion is on us / the summon itself
   SetSkipChampions(true);

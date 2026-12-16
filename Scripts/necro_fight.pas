@@ -97,6 +97,7 @@ procedure SetFreeRadius(Range: integer);
 procedure SetHeightRange(Z: integer);
 procedure SetCastRange(Range: integer);
 procedure AddIgnoreName(Name: string);
+procedure AddIgnoreID(MobID: integer);        // never target / hit / count this mob ID (any number of lines)
 // true: a champion (MaxHP above SetChampionHP) is never taken as a new target, run to or hit by our AoE -
 // it is fought only when it is on us / the summon itself
 procedure SetSkipChampions(Skip: boolean);
@@ -188,6 +189,7 @@ var
   HeightRange: integer;                    // SetHeightRange: mobs higher / lower than this are not taken (0 = any)
   HeightSet: boolean;                   // SetCastRange: farther than this -> walk closer first (DUseSkill does not walk)
   IgnoreNames: array of string;   // lower case
+  IgnoreIDs: array of integer;    // AddIgnoreID: mob IDs never targeted / hit / counted
   SkipChamps: boolean;                     // SetSkipChampions: a champion only when it is on us / the summon
   ChampHP: integer;                        // SetChampionHP (0 = CHAMPION_HP)
   NoAlertNames: array of string;           // AddNoAlertPlayer, lower case
@@ -505,6 +507,14 @@ begin
   IgnoreNames[n] := LowerCase(Name);
 end;
 
+procedure AddIgnoreID(MobID: integer);
+var n: integer;
+begin
+  n := Length(IgnoreIDs);
+  SetLength(IgnoreIDs, n + 1);
+  IgnoreIDs[n] := MobID;
+end;
+
 procedure SetSkipChampions(Skip: boolean);
 begin
   SkipChamps := Skip;
@@ -633,9 +643,9 @@ begin
     result := Engine.InZone(X, Y, Z);
 end;
 
-// our own pets / summons + ignore list
+// our own pets / summons + ignore list (names + AddIgnoreID mob IDs)
 function IsIgnored(i: integer): boolean;
-var j, OID, PetOID: integer;
+var j, OID, PetOID, ID: integer;
   N: string;
 begin
   result := true;
@@ -644,6 +654,9 @@ begin
     PetOID := PetList(j).OID;
     if OID = PetOID then exit;
   end;
+  ID := NpcList(i).ID;
+  for j := 0 to Length(IgnoreIDs) - 1 do
+    if ID = IgnoreIDs[j] then exit;
   result := false;
   N := LowerCase(NpcList(i).Name);
   for j := 0 to Length(IgnoreNames) - 1 do
@@ -1934,6 +1947,41 @@ begin
 end;
 
 // no patrol, nothing to hit here: go to the nearest mob in the zone
+// why no new target: the visible mobs counted by the first reason they are not taken (bot chat)
+procedure LogWhyNoTarget(GoOID: integer);
+var i, NX, NY, NZ, Alive, Ign, Champ, Far, OutZone, NoLine, Ok, Idx: integer;
+  D: double;
+  GoText: string;
+begin
+  Alive := 0; Ign := 0; Champ := 0; Far := 0; OutZone := 0; NoLine := 0; Ok := 0;
+  for i := 0 to NpcList.Count - 1 do begin
+    if NpcList(i).Dead then continue;
+    Inc(Alive);
+    if IsIgnored(i) then begin Inc(Ign); continue; end;
+    if SkipChamps and (NpcList(i).MaxHP > ChampLimit()) then begin Inc(Champ); continue; end;
+    NX := NpcList(i).X;
+    NY := NpcList(i).Y;
+    NZ := NpcList(i).Z;
+    D := User.DistTo(NX, NY, NZ);
+    if D > NewMobRange() then begin Inc(Far); continue; end;
+    if not InFarmArea(NX, NY, NZ) then begin Inc(OutZone); continue; end;
+    if not LineClear(NX, NY, NZ) then begin Inc(NoLine); continue; end;
+    Inc(Ok);
+  end;
+  GoText := '';
+  Idx := NpcIdx(GoOID);
+  if Idx >= 0 then begin
+    NX := NpcList(Idx).X;
+    NY := NpcList(Idx).Y;
+    NZ := NpcList(Idx).Z;
+    GoText := ' | going to "' + NpcList(Idx).Name + '" ID ' + IntToStr(NpcList(Idx).ID) + ' at ' +
+      IntToStr(Round(User.DistTo(NX, NY, NZ)));
+  end;
+  Engine.Msg('[Move]', 'Mobs: ' + IntToStr(Alive) + ' alive, ' + IntToStr(Ign) + ' ignored, ' + IntToStr(Champ) +
+    ' champions, ' + IntToStr(Far) + ' farther than ' + IntToStr(NewMobRange()) + ', ' + IntToStr(OutZone) +
+    ' out of the zone, ' + IntToStr(NoLine) + ' no clear line, ' + IntToStr(Ok) + ' OK' + GoText, 0);
+end;
+
 procedure ClusterTick();
 var OID: integer;
 begin
@@ -1943,8 +1991,10 @@ begin
     ClusterActive := false;
     exit;
   end;
-  if (not ClusterActive) or (OID <> ClusterOID) then
+  if (not ClusterActive) or (OID <> ClusterOID) then begin
     Engine.Msg('[Move]', 'Nothing to hit here, going to the nearest mob', 0);
+    LogWhyNoTarget(OID);
+  end;
   FollowPathTo(OID);
 end;
 
