@@ -447,6 +447,7 @@
           <select id="flowSel" style="width:100%"></select>
           <div class="mapstat" id="flowStat" style="margin-top:8px">—</div>
           <div class="row" style="margin-top:10px"><button id="flowNew" class="ghost">+ New flow</button><button id="flowDel" class="ghost danger">Delete</button></div>
+          <label class="ck" style="margin-top:10px; display:block"><input type="checkbox" data-k="party_log"> log into the game's party chat<div class="h">state changes, area/spot/town moves and the alerts as green party lines only this window sees</div></label>
           <h3 style="margin-top:14px">Add to the schema</h3>
           <div class="row"><button id="flowAddState">+ State</button></div>
           <div class="hint" style="margin-top:10px; line-height:1.7">A STATE is a set of ready primitives (farm mode, spot, corner, pause…) applied while the bot sits in it. A TRANSITION fires on its condition and moves the bot to another state. Drag the boxes; click one to edit. Every change saves itself — the bots re-read the flow within 3 s.</div>
@@ -607,7 +608,6 @@
           <div class="f"><label>Alert: a player closer than</label><div class="row"><input type="number" data-k="player_alert" min="0" step="100"><span class="muted">0 = off</span></div></div>
           <div class="f"><label>Private message</label><label class="ck"><input type="checkbox" data-k="pm_alert"> alert on every incoming PM (sound, blink)</label><div class="h">announces dressed as a PM stay silent: an url, a sender no player could be, or the same line again within 20 min</div></div>
           <div class="f"><label>White chat closer than</label><div class="row"><input type="number" data-k="chat_alert" min="0" max="10000" step="100" style="width:80px"><span class="muted">units · 0 = off</span></div><div class="h">a VISIBLE stranger wrote in the general chat within this range while the bot stands on the farm (party, NPC and unseen senders stay silent)</div></div>
-          <div class="f"><label>Party-chat log</label><label class="ck"><input type="checkbox" data-k="party_log"> the flow narrates itself into the party chat (only this window sees it)</label><div class="h">state changes, area/spot/town moves, ctl commands and the alerts - as green party lines in the game</div></div>
           <div class="f"><label>Never alert / answer</label><div class="row"><div id="friendList" class="mapstat" style="flex:1; min-height:30px; cursor:pointer" title="double click to edit"></div><button id="friendEdit" class="icon" title="edit the list: pick the players around, or type any nick">✎</button></div><div class="h">one GLOBAL list for all characters (friends.pve): these nicks never raise the player / chat alerts and are never answered in PvP</div></div>
         </div>
         <div class="card">
@@ -2292,6 +2292,7 @@ function flowEdRender() {
 let flowSelSig = '';
 function renderFlows() {
   const sel = $('flowSel'); if (!sel) return;
+  bindAll($('pgFlows'));
   const name = (cfg.flow || '').trim();
   const sig = JSON.stringify([name, flowFiles, curFlowName]);
   if (flowSelSig !== sig && document.activeElement !== sel) {

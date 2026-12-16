@@ -5881,7 +5881,7 @@ begin
         FlowAncX := ArAX[Sp];
         FlowAncY := ArAY[Sp];
         RoamOn := false;                       // the roam re-aims into the new area
-        Say('[Flow]', 'area ' + IntToStr(Sp + 1) + ' of ' + IntToStr(ArN), 0);
+        Say('[Flow]', 'area ' + IntToStr(Sp) + ' of 0..' + IntToStr(ArN - 1), 0);   // the numbers the map draws (0-based)
       end else Say('[Flow]', 'area ' + A + ': the map has no such farm area (A)', 128);
     end
     else if Verb = 'spot' then begin
@@ -5896,7 +5896,7 @@ begin
         FlowAncX := SpotX[Sp];
         FlowAncY := SpotY[Sp];
         RoamOn := false;                       // the roam re-aims at the new spot
-        Say('[Flow]', 'spot ' + IntToStr(Sp + 1) + ' of ' + IntToStr(SpotN), 0);
+        Say('[Flow]', 'spot ' + IntToStr(Sp) + ' of 0..' + IntToStr(SpotN - 1), 0);   // the flow/ctl numbers (0-based)
       end else Say('[Flow]', 'spot ' + A + ': the map has no such farm spot (F)', 128);
     end
     else if Verb = 'town' then begin
