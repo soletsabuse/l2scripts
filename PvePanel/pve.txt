@@ -493,10 +493,19 @@ var
   CtlQSeq, CtlQCmd: array[0..7] of string;  // commands waiting their turn (two sent back to back both run)
   CtlQN: integer;
   ScoutTogAt: cardinal;
-  OutAt: array[0..3] of cardinal;           // lines waiting to be said (a person types before he answers)
   OutKind: array[0..3] of integer;          // 0 a private message, 1 the white chat
   OutNick, OutText: array[0..3] of string;
   OutN: integer;
+  OutMs: array[0..3] of integer;            // how long the line takes to type (0 = said at once)
+  OutQAt, OutFreeAt: array[0..3] of cardinal; // queued at; the hands came free at (0 = still fighting)
+  FightAt: cardinal;                        // the farm tick last saw mobs on us: the keyboard is busy
+  FlowQuiet: boolean;                       // FlowEnter resumes a state: nothing to remember
+  OutTyping: boolean;                       // he stands and types: the farm waits
+  EvName, EvNick: string;                   // the last event the brain sent (ctl "event <name> [nick]"): what a chat line WAS
+  EvPending: boolean;                       // ... not yet taken by a flow transition (on=event <name>)
+  WatchNick: string;                        // who checked / accused us: is he still standing there? (on=watched d s)
+  WatchAt: cardinal;
+  PkPending: boolean;                       // we died with a player on us / next to us (on=pk)
   PmAt: array[0..4] of cardinal;
   PmOut: array[0..4] of boolean;            // the line is OURS (to PmFrom), not theirs
   PmLogN: integer;
@@ -658,6 +667,24 @@ end;
 // meant the host entered this interpreter from its PACKET thread while FarmTick ran in the script
 // thread - the two corrupted each other ("Invalid pointer operation" at random lines). pve.txt
 // takes no packets at all any more.
+
+// how far a player of this name stands (-1 = not in sight)
+function PlayerDist(Nm: string): integer;
+var i, PX, PY, PZ: integer;
+begin
+  result := -1;
+  if Nm = '' then exit;
+  for i := 0 to CharList.Count - 1 do begin
+    if i >= CharList.Count then break;
+    if CharList(i) = nil then continue;
+    if LowerCase(CharList(i).Name) <> LowerCase(Nm) then continue;
+    PX := CharList(i).X;
+    PY := CharList(i).Y;
+    PZ := CharList(i).Z;
+    result := Round(User.DistTo(PX, PY, PZ));
+    exit;
+  end;
+end;
 
 // the players within 3000 (the panel: pick friends to never alert on), nearest data as they are.
 // A town crowd (hundreds of players) churns the list and its name strings so hard that reading
@@ -2646,8 +2673,13 @@ begin
   // the chat plumbing laid bare: hist_pm must GROW when a PM comes - if it does not, the host
   // never put the line into History(mtPrivate) and the alert layer has nothing to see
   L.Add(' "chat": {"pm_seen": ' + IntToStr(PmCount) + ', "hist_pm": ' + IntToStr(History.Count(mtPrivate)) +
-    ', "hist_all": ' + IntToStr(History.Count(mtAll)) + '},');
+    ', "hist_all": ' + IntToStr(History.Count(mtAll)) + ', "out": ' + IntToStr(OutN) + '},');
   // the AI's context: who was around lately, and the last PMs (answer with ctl "tell <nick> <text>")
+  // what the flow knows about people: who checked / accused us and still stands there, a PK death waiting
+  if WatchNick = '' then WatchAt := GetTickCount;
+  L.Add(' "social": {"watch": ' + JStr(WatchNick) + ', "watch_s": ' + IntToStr((GetTickCount - WatchAt) div 1000) +
+    ', "watch_dist": ' + IntToStr(PlayerDist(WatchNick)) + ', "pk": ' + JBool(PkPending) +
+    ', "event": ' + JStr(EvName) + ', "event_from": ' + JStr(EvNick) + '},');
   L.Add(' "encounters": ' + EncJson() + ',');
   L.Add(' "pms": ' + PmsJson() + ',');
   L.Add(' "says": ' + SaysJson() + ',');
@@ -3318,28 +3350,45 @@ end;
 // the answer lands in the state json ("ctl"). The command itself runs in FlowCtl (the farm's turn)
 // ---- our own voice: a line is said after its typing pause (nobody answers in a third of a second) ----
 procedure OutTick();
-var i, j: integer;
+var j: integer;
+  Busy: boolean;
 begin
-  i := 0;
-  while i < OutN do begin
-    if GetTickCount >= OutAt[i] then begin
-      // Say2 (49) on this server: text, chat type, then the target for a private message
-      if OutKind[i] = 0 then begin
-        Engine.SendToServer('49' + GcHexS(OutText[i]) + GcHexD(2) + GcHexS(OutNick[i]));
-        Say('[Ctl]', 'tell ' + OutNick[i] + ': ' + OutText[i], 0);
-      end else begin
-        Engine.SendToServer('49' + GcHexS(OutText[i]) + GcHexD(0));
-        Say('[Ctl]', 'chat: ' + OutText[i], 0);
-      end;
-      for j := i + 1 to OutN - 1 do begin
-        OutAt[j - 1] := OutAt[j];
-        OutKind[j - 1] := OutKind[j];
-        OutNick[j - 1] := OutNick[j];
-        OutText[j - 1] := OutText[j];
-      end;
-      Dec(OutN);
-    end else Inc(i);
+  OutTyping := false;
+  if OutN = 0 then exit;
+  // a person fights with the same hands he types with: the line waits until the mobs on us are
+  // dead, THEN he stands and types it (the farm tick holds the next pull meanwhile), then it goes.
+  // The lines go one by one, in order. A fight that never ends: after 150 s it is typed anyway
+  if OutMs[0] > 0 then begin
+    Busy := RunOn and (not User.Dead) and (GetTickCount - FightAt < 1500) and (GetTickCount - OutQAt[0] < 150000);
+    if Busy then begin
+      OutFreeAt[0] := 0;
+      exit;
+    end;
+    if OutFreeAt[0] = 0 then OutFreeAt[0] := GetTickCount;
+    if GetTickCount - OutFreeAt[0] < cardinal(OutMs[0]) then begin
+      OutTyping := true;
+      exit;
+    end;
   end;
+  // Say2 (49) on this server: text, chat type, then the target for a private message
+  if OutKind[0] = 0 then begin
+    Engine.SendToServer('49' + GcHexS(OutText[0]) + GcHexD(2) + GcHexS(OutNick[0]));
+    Say('[Ctl]', 'tell ' + OutNick[0] + ': ' + OutText[0], 0);
+    // he has our answer NOW: the watch on him counts from here
+    if (WatchNick <> '') and (LowerCase(WatchNick) = LowerCase(OutNick[0])) then WatchAt := GetTickCount;
+  end else begin
+    Engine.SendToServer('49' + GcHexS(OutText[0]) + GcHexD(0));
+    Say('[Ctl]', 'chat: ' + OutText[0], 0);
+  end;
+  for j := 1 to OutN - 1 do begin
+    OutKind[j - 1] := OutKind[j];
+    OutNick[j - 1] := OutNick[j];
+    OutText[j - 1] := OutText[j];
+    OutMs[j - 1] := OutMs[j];
+    OutQAt[j - 1] := OutQAt[j];
+    OutFreeAt[j - 1] := 0;
+  end;
+  Dec(OutN);
 end;
 
 // a chat command of the controller is taken at once, the farm tick is not needed: a paused bot
@@ -3370,10 +3419,12 @@ begin
     OutKind[OutN] := 0;
     OutNick[OutN] := Nick;
     OutText[OutN] := Copy(Txt, 1, 200);
-    OutAt[OutN] := GetTickCount + cardinal(Ms);
+    OutMs[OutN] := Ms;
+    OutQAt[OutN] := GetTickCount;
+    OutFreeAt[OutN] := 0;
     Inc(OutN);
     CtlOk := true;
-    CtlMsg := 'a message to ' + Nick + ' goes in ' + IntToStr(Ms) + ' ms';
+    CtlMsg := 'a message to ' + Nick + ': typed for ' + IntToStr(Ms) + ' ms once the hands are free';
   end
   else if (W = 'chat') or (W = 'chatd') then begin
     if (A = '') or (OutN >= 4) then begin
@@ -3384,10 +3435,27 @@ begin
     OutKind[OutN] := 1;
     OutNick[OutN] := '';
     OutText[OutN] := Copy(A, 1, 200);
-    OutAt[OutN] := GetTickCount + cardinal(Ms);
+    OutMs[OutN] := Ms;
+    OutQAt[OutN] := GetTickCount;
+    OutFreeAt[OutN] := 0;
     Inc(OutN);
     CtlOk := true;
-    CtlMsg := 'a white-chat line goes in ' + IntToStr(Ms) + ' ms';
+    CtlMsg := 'a white-chat line: typed for ' + IntToStr(Ms) + ' ms once the hands are free';
+  end
+  // the brain read a chat line and says what it was: "event ask_time Vasya", "event accuse Petya"...
+  // The flow reacts with on=event <name>; a check / an accusation also starts the watch on him
+  else if W = 'event' then begin
+    EvName := LowerCase(Trim(Fld(A, 0, ' ')));
+    EvNick := Trim(Fld(A, 1, ' '));
+    EvPending := EvName <> '';
+    // the watch starts with his FIRST check: asking again does not buy him a fresh clock
+    if ((EvName = 'check') or (EvName = 'accuse')) and (EvNick <> '') and (LowerCase(WatchNick) <> LowerCase(EvNick)) then begin
+      WatchNick := EvNick;
+      WatchAt := GetTickCount;
+    end;
+    CtlOk := EvPending;
+    CtlMsg := 'event ' + EvName + ' ' + EvNick;
+    if EvPending then Say('[Flow]', 'chat: ' + EvName + ' from ' + EvNick, 0);
   end
   else result := false;
 end;
@@ -6649,6 +6717,24 @@ begin
 end;
 
 // enter state k: fresh overrides, the do= lines run (say / alert fire once here)
+// the flow's state outlives the script: "flow|state|second it was entered" in cfg\<tag>.flowst.
+// A restart in the middle of a 30 minute wait in town used to start the flow over and send him
+// straight back to the spot
+function FlowClock(): integer;
+begin
+  result := Round((Now - 45000) * 86400);
+end;
+
+procedure FlowRemember(k: integer);
+var L: TStringList;
+begin
+  if (k < 0) or (k >= FlowStN) then exit;
+  L := TStringList.Create;
+  L.Add(FlowName + '|' + FlowStId[k] + '|' + IntToStr(FlowClock()));
+  WriteText(Script.Path + 'cfg\' + Tag + '.flowst', L);
+  L.Free;
+end;
+
 procedure FlowEnter(k: integer);
 var i, n, Sp: integer;
   D, Verb, A: string;
@@ -6656,6 +6742,7 @@ begin
   // a self-loop (spot next and the like) must NOT swallow a waiting PM: the pm mark survives
   // re-entering the SAME state and resets only on a real change
   if k <> FlowCur then FlowPm0 := PmCount;
+  if (k <> FlowCur) and (not FlowQuiet) then FlowRemember(k);
   FlowCur := k;
   FlowEnterAt := GetTickCount;
   FlowKills0 := Kills;
@@ -6721,6 +6808,8 @@ end;
 procedure FlowLoad();
 var L: TStringList;
   i, p, k: integer;
+  Was: cardinal;
+  Trip: boolean;
   S, K2, V, CurId, F: string;
 begin
   if CfFlow = '' then begin
@@ -6793,15 +6882,44 @@ begin
     if FlowTrTo[i] < 0 then Say('[Flow]', 'transition "' + FlowTrCond[i] + '" points at an unknown state', 128);
   end;
   k := -1;
-  if CurId <> '' then k := FlowStIdx(CurId);
+  Was := 0;
+  Trip := FlowTownGo;
+  if CurId <> '' then begin
+    // the file was edited under a running flow: the state stays, and so does its clock
+    k := FlowStIdx(CurId);
+    if k >= 0 then Was := GetTickCount - FlowEnterAt;
+  end else begin
+    // the script just started: the state it was in before the restart, with the time already spent
+    L := TStringList.Create;
+    if ReadText(Script.Path + 'cfg\' + Tag + '.flowst', L) and (L.Count > 0) and (Fld(L[0], 0, '|') = FlowName) then begin
+      i := FlowClock() - StrToIntDef(Fld(L[0], 2, '|'), 0);
+      if (i >= 0) and (i < 3 * 3600) then begin
+        k := FlowStIdx(Fld(L[0], 1, '|'));
+        if k >= 0 then begin
+          Was := cardinal(i) * 1000;
+          Trip := false;
+          Say('[Flow]', 'back in state ' + FlowStId[k] + ' where the restart caught him (' + IntToStr(i div 60) + ' min in it)', 0);
+        end;
+      end;
+    end;
+    L.Free;
+  end;
   if k < 0 then begin
+    Was := 0;
     k := FlowStIdx(FlowStart);
     if (k < 0) and (FlowStN > 0) then k := 0;
   end;
   if k >= 0 then begin
     Say('[Flow]', 'Flow "' + FlowName + '": ' + IntToStr(FlowStN) + ' states, ' + IntToStr(FlowTrN) +
       ' transitions - in state ' + FlowStId[k], 0);
+    FlowQuiet := Was > 0;
     FlowEnter(k);
+    FlowQuiet := false;
+    if Was > 0 then begin
+      // the clock runs on from where it was, and the town trip is not made a second time
+      if GetTickCount > Was then FlowEnterAt := GetTickCount - Was else FlowEnterAt := 1;
+      FlowTownGo := Trip;
+    end;
   end else begin
     Say('[Flow]', 'Flow "' + CfFlow + '" has no states - the plain farm', 128);
     FlowCur := -1;
@@ -6848,7 +6966,22 @@ begin
   end
   else if W = 'kills' then result := Kills - FlowKills0 >= A
   else if W = 'pm' then result := PmCount > FlowPm0
-  else if W = 'back' then result := MapOk and (not FarFromMap()) and (not FlowTownGo);
+  else if W = 'back' then result := MapOk and (not FarFromMap()) and (not FlowTownGo)
+  // what the brain made of a chat line: on=event ask_time / accuse / check / claim / other
+  else if W = 'event' then result := EvPending and (EvName = LowerCase(Trim(Fld(C, 1, ' '))))
+  // died with a player on us or right next to us
+  else if W = 'pk' then result := PkPending
+  // the one who checked / accused us still stands within A after B seconds: he is watching.
+  // (He left and stays away 10 minutes: forgotten)
+  else if W = 'watched' then begin
+    if WatchNick <> '' then begin
+      if GetTickCount - WatchAt > cardinal(B) * 1000 + 600000 then WatchNick := ''
+      else if GetTickCount - WatchAt >= cardinal(B) * 1000 then begin
+        A := PlayerDist(WatchNick);          // (A held the range: it is in FlowTrA still)
+        result := (A >= 0) and (A <= FlowTrA[t]);
+      end;
+    end;
+  end;
 end;
 
 // the pending outside command (the AI wrote cfg\<tag>.cmd; CtlTick parsed it): done here, in the
@@ -6862,7 +6995,25 @@ begin
   A := Trim(Copy(CtlPend, Length(W) + 2, Length(CtlPend)));
   CtlPend := '';
   CtlOk := false;
-  if W = 'goto' then begin
+  // reset: the flow from its start state, as if nothing happened - no waiting out a lay-low,
+  // nobody watched, no death remembered (the panel's "Restart flow" button, the tests)
+  if W = 'reset' then begin
+    EvPending := false;
+    PkPending := false;
+    WatchNick := '';
+    k := FlowStIdx(FlowStart);
+    if (k < 0) and (FlowStN > 0) then k := 0;
+    if k >= 0 then begin
+      Say('[Ctl]', 'outside: the flow starts over in ' + FlowStId[k], 0);
+      FlowLastWhy := 'ctl reset -> ' + FlowStId[k];
+      FlowCur := -1;
+      FlowEnter(k);
+      FlowTownGo := false;
+      CtlOk := true;
+      CtlMsg := 'the flow starts over in ' + FlowStId[k];
+    end else CtlMsg := 'no flow to reset';
+  end
+  else if W = 'goto' then begin
     k := FlowStIdx(A);
     if k >= 0 then begin
       Say('[Ctl]', 'outside: goto ' + FlowStId[k], 0);
@@ -6963,6 +7114,9 @@ begin
     if (FlowTrTo[k] = FlowCur) and (GetTickCount - FlowEnterAt < 8000) then continue;
     if FlowCondOk(k) then begin
       FlowLastWhy := FlowTrCond[k] + ' -> ' + FlowStId[FlowTrTo[k]];
+      if Copy(FlowTrCond[k], 1, 6) = 'event ' then EvPending := false
+      else if FlowTrCond[k] = 'pk' then PkPending := false
+      else if Copy(FlowTrCond[k], 1, 8) = 'watched ' then WatchNick := '';
       Say('[Flow]', FlowStId[FlowCur] + ' -> ' + FlowStId[FlowTrTo[k]] + ' (' + FlowTrCond[k] + ')', 0);
       FlowEnter(FlowTrTo[k]);
       exit;
@@ -6999,6 +7153,14 @@ begin
       end else Say('[Flow]', 'could not reach the town', 128);
       exit;
     end;
+  end;
+  // an answer waits to be typed: the mobs on us are finished (FightAt keeps the line waiting),
+  // then he STANDS - no new pull, no walk - until the line is typed and gone
+  if AnyOnUs() then FightAt := GetTickCount
+  else if OutN > 0 then begin
+    Phase := 'chat';
+    if OutKind[0] = 0 then What := 'typing an answer to ' + OutNick[0] else What := 'typing into the chat';
+    exit;
   end;
   if ScoutOn and (not AnyOnUs()) then begin
     // a toggle the last fight left on keeps eating HP / MP while we stand and wait: off
@@ -7183,6 +7345,11 @@ begin
         AfkNextAt := 0;
         Pend := -1;
         RoamOn := false;
+        // a player was hitting us just now, or a stranger stands right here: the flow may lie low (on=pk)
+        if ((PvpOID <> 0) and (GetTickCount - PvpLast < 20000)) or StrangerNear(1500) then begin
+          PkPending := true;
+          Say('[Death]', 'a player was in it (attacking us or within 1500)', 128);
+        end;
         Alert('[Death]', 'The character died', DEATH_SOUND);
         if RunOn and (CfDeath = 'pause') then PauseRun('died');
       end;

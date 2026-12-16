@@ -520,6 +520,13 @@ namespace PvePanel
                     await Reply(s, 200, txt, "text/plain; charset=utf-8");
                     return;
                 }
+                case "/api/flow/catalog":
+                    // the bricks of a flow (actions, conditions, groups): the Flows page and the MCP tools read this
+                    await SendFile(s, Path.Combine(Paths.PveDir, "flow_catalog.json"));
+                    return;
+                case "/api/brain":
+                    await Reply(s, 200, BrainService.StatusJson(), "application/json; charset=utf-8");
+                    return;
                 case "/api/chat/inbox":
                 {
                     // the dialogs with something unread (?all=1: the 20 freshest); ?char= narrows it
@@ -598,6 +605,14 @@ namespace PvePanel
                     await Reply(s, 200, "bye");
                     Quit();
                     return;
+                case "/api/brain":
+                {
+                    // the brain's API key: {"api_key": "..."} into cfg\brain.json ("" removes it)
+                    var berr = BrainService.Save(Encoding.UTF8.GetString(body));
+                    if (berr != "") { await Reply(s, 400, berr); return; }
+                    await Reply(s, 200, "{\"ok\":true}", "application/json; charset=utf-8");
+                    return;
+                }
                 case "/api/chat/reply":
                 case "/api/chat/read":
                 {
@@ -690,6 +705,9 @@ namespace PvePanel
                         await Reply(s, 200, "{\"ok\":true}", "application/json; charset=utf-8");
                         return;
                     }
+                    // reset: the remembered flow state goes too - a script that starts later begins fresh
+                    if (cmd.Equals("reset", StringComparison.OrdinalIgnoreCase))
+                        try { File.Delete(Path.Combine(Paths.CfgDir, tag + ".flowst")); } catch (Exception) { }
                     string seq;
                     try { seq = QueueCmd(tag, cmd); }
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)

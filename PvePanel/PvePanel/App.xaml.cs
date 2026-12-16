@@ -40,6 +40,7 @@ namespace PvePanel
         void OnExit(object sender, ExitEventArgs e)
         {
             GeoService.Stop();
+            BrainService.Stop();
             _wait?.Unregister(null);
             _tray?.Dispose();
             if (_owner) _one?.ReleaseMutex();

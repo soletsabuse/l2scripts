@@ -37,8 +37,43 @@ TOOLS = [
                         "required": ["char"]},
     },
     {
+        "name": "pve_flow_catalog",
+        "description": ("The bricks a flow is built from: every action (do) and condition (on) with its group (fight / place / "
+                        "people / chat / other), argument syntax, default and what it does, plus the chat events the AI brain "
+                        "reports. Read it before building or editing a flow with pve_flow_put."),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "pve_flow_list",
+        "description": "The saved flows (names) and which character runs which.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "pve_flow_get",
+        "description": ("A flow as JSON: {name, start, talk: [rules for how the AI answers people], states: [{id, desc, "
+                        "do: ['area next', ...], on: [{when: 'taken 1300', to: 'hunt'}, ...]}]}."),
+        "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+    },
+    {
+        "name": "pve_flow_put",
+        "description": ("Create or replace a flow from JSON (the pve_flow_get shape). Every do / when is checked against the "
+                        "catalog, every 'to' against the states; nothing is written when something is wrong - the errors come "
+                        "back. Transitions of a state are checked top to bottom, the first that holds fires; a transition into "
+                        "the same state runs its actions again. A running bot picks the file up within 3 s. Bind a character "
+                        "with pve_set_key {char, key: 'flow', value: name}."),
+        "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "flow": {"type": "object"}},
+                        "required": ["name", "flow"]},
+    },
+    {
+        "name": "pve_flow_reset",
+        "description": ("Restart a character's flow from its start state: it stops waiting in town (lay-low / rest), "
+                        "forgets who was watching and a remembered player kill, and goes farming. Use it to cut a wait short or before a test."),
+        "inputSchema": {"type": "object", "properties": {"char": {"type": "string"}}, "required": ["char"]},
+    },
+    {
         "name": "pve_ctl",
         "description": ("Command a character. One of: 'goto <state>' (jump its flow to that state), "
+                        "'reset' (the flow starts over from its start state: lay-low waits, the watch and a remembered death are dropped), "
                         "'spot <k>' (farm round the map's F-spot #k), 'area <k>' (farm inside farm area #k), "
                         "'go <x> <y> [z]' (walk there), 'scout 1|0' (no farming, wait for go / farm again), "
                         "'tell <nick> <text>' (a REAL private message - answer a human), 'chat <text>' (a REAL "
@@ -194,6 +229,113 @@ TOOLS = [
 ]
 
 
+def flow_parse(text):
+    """flow-<name>.pve -> {name, start, talk, states: [{id, desc, do, on: [{when, to}]}]}"""
+    f = {"name": "", "start": "", "talk": [], "states": []}
+    st = None
+    pos = {}
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s[0] == "#" or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        k, v = k.strip().lower(), v.strip()
+        if k == "flow":
+            f["name"] = v
+        elif k == "start":
+            f["start"] = v
+        elif k == "talk":
+            f["talk"].append(v)
+        elif k == "state":
+            st = {"id": v, "desc": "", "do": [], "on": []}
+            f["states"].append(st)
+        elif k == "desc" and st is not None:
+            st["desc"] = v
+        elif k == "do" and st is not None:
+            st["do"].append(v)
+        elif k == "on" and st is not None and " -> " in v:
+            w, to = v.split(" -> ", 1)
+            st["on"].append({"when": w.strip(), "to": to.strip()})
+    return f
+
+
+def flow_text(name, f, cat, old_text):
+    """The JSON flow -> the file text, checked against the catalog. -> (text, errors)"""
+    import re
+    errs = []
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", name or ""):
+        errs.append("flow name: letters, digits, _ and - only")
+    states = f.get("states") or []
+    ids = [str(s.get("id", "")) for s in states]
+    if not states:
+        errs.append("no states")
+    for i in ids:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", i):
+            errs.append("state id '%s': letters, digits, _ and - only" % i)
+    if len(set(ids)) != len(ids):
+        errs.append("state ids repeat")
+    start = f.get("start") or (ids[0] if ids else "")
+    if start not in ids:
+        errs.append("start '%s' is not a state" % start)
+    num = r"\d+[sm]?(-\d+[sm]?)?"
+    for s in states:
+        for d in s.get("do") or []:
+            verb, _, arg = str(d).strip().partition(" ")
+            m = cat["do"].get(verb.lower())
+            if not m:
+                errs.append("state %s: unknown action '%s' (known: %s)" % (s.get("id"), verb, ", ".join(cat["do"])))
+            elif m["k"] == "none" and arg.strip():
+                errs.append("state %s: '%s' takes no argument" % (s.get("id"), verb))
+            elif m["k"] in ("enum", "bool") and arg.strip() not in (m.get("o") or ["0", "1"]):
+                errs.append("state %s: '%s' wants %s" % (s.get("id"), verb, m["a"]))
+            elif m["k"] == "num" and not re.fullmatch(num, arg.strip()):
+                errs.append("state %s: '%s' wants a number or a range (%s)" % (s.get("id"), verb, m["a"]))
+            elif m["k"] in ("area", "spot") and not re.fullmatch(r"next|\d+", arg.strip()):
+                errs.append("state %s: '%s' wants a number or 'next'" % (s.get("id"), verb))
+            elif m["k"] in ("text", "loc", "preset") and not arg.strip():
+                errs.append("state %s: '%s' needs %s" % (s.get("id"), verb, m["a"]))
+        for t in s.get("on") or []:
+            w, to = str(t.get("when", "")).strip(), str(t.get("to", "")).strip()
+            cw, _, arg = w.partition(" ")
+            m = cat["on"].get(cw.lower())
+            parts = arg.split()
+            if not m:
+                errs.append("state %s: unknown condition '%s' (known: %s)" % (s.get("id"), cw, ", ".join(cat["on"])))
+            elif m["k"] == "none" and parts:
+                errs.append("state %s: '%s' takes no argument" % (s.get("id"), cw))
+            elif m["k"] in ("num", "time") and not (len(parts) == 1 and re.fullmatch(num, parts[0])):
+                errs.append("state %s: '%s' wants %s" % (s.get("id"), cw, m["a"]))
+            elif m["k"] == "dist_time" and not (len(parts) == 2 and parts[0].isdigit() and re.fullmatch(num, parts[1])):
+                errs.append("state %s: '%s' wants a distance and a time (%s)" % (s.get("id"), cw, m["a"]))
+            elif m["k"] == "event" and arg.strip() not in cat["events"]:
+                errs.append("state %s: 'event' wants one of %s" % (s.get("id"), ", ".join(cat["events"])))
+            if to not in ids:
+                errs.append("state %s: '%s' goes to '%s' which is not a state" % (s.get("id"), w, to))
+    if errs:
+        return "", errs
+    # the boxes keep their places on the schema; new ones are spread by the page
+    pos = {}
+    for ln in old_text.splitlines():
+        if ln.lower().startswith("pos="):
+            p = ln[4:].split()
+            if len(p) == 3:
+                pos[p[0]] = (p[1], p[2])
+    one = lambda v: " ".join(str(v).split())
+    L = ['# flow "%s" - the panel\'s Flows page draws and edits this' % name, "flow=" + name, "start=" + start]
+    for t in f.get("talk") or []:
+        if one(t):
+            L.append("talk=" + one(t))
+    for s in states:
+        L += ["", "state=" + s["id"]]
+        if one(s.get("desc", "")):
+            L.append("desc=" + one(s["desc"]))
+        L += ["do=" + one(d) for d in s.get("do") or []]
+        L += ["on=%s -> %s" % (one(t["when"]), t["to"]) for t in s.get("on") or []]
+    L.append("")
+    L += ["pos=%s %s %s" % (i, pos[i][0], pos[i][1]) for i in ids if i in pos]
+    return "\r\n".join(L) + "\r\n", []
+
+
 def look(d):
     """The compact picture of a character for a controller: only what a decision needs."""
     me, run = d.get("me", {}), d.get("run", {})
@@ -240,6 +382,36 @@ def call(name, a):
         return http("GET", "/api/status")
     if name == "pve_state":
         return http("GET", "/api/file?name=" + urllib.parse.quote(a["char"] + ".pve.json"))
+    if name == "pve_flow_catalog":
+        return http("GET", "/api/flow/catalog")
+    if name == "pve_flow_list":
+        files = json.loads(http("GET", "/api/list"))
+        names = [f["name"] if isinstance(f, dict) else f for f in files]
+        flows = sorted(n[5:-4] for n in names if n.lower().startswith("flow-") and n.lower().endswith(".pve"))
+        used = {}
+        for n in names:
+            if "-" in n or not n.lower().endswith(".pve"):
+                continue
+            for ln in http("GET", "/api/file?name=" + urllib.parse.quote(n)).splitlines():
+                if ln.lower().startswith("flow=") and ln[5:].strip():
+                    used.setdefault(ln[5:].strip(), []).append(n[:-4])
+        return json.dumps({"flows": [{"name": f, "chars": used.get(f, [])} for f in flows]})
+    if name == "pve_flow_get":
+        return json.dumps(flow_parse(http("GET", "/api/file?name=" + urllib.parse.quote("flow-" + a["name"] + ".pve"))), ensure_ascii=False)
+    if name == "pve_flow_put":
+        cat = json.loads(http("GET", "/api/flow/catalog"))
+        old = ""
+        try:
+            old = http("GET", "/api/file?name=" + urllib.parse.quote("flow-" + a["name"] + ".pve"))
+        except Exception:
+            pass
+        text, errs = flow_text(a["name"], a["flow"], cat, old)
+        if errs:
+            return json.dumps({"ok": False, "errors": errs})
+        http("PUT", "/api/file?name=" + urllib.parse.quote("flow-" + a["name"] + ".pve"), text)
+        return json.dumps({"ok": True, "file": "flow-" + a["name"] + ".pve", "states": len(a["flow"].get("states", []))})
+    if name == "pve_flow_reset":
+        return http("PUT", "/api/ctl?char=" + urllib.parse.quote(a["char"]), "reset")
     if name == "pve_ctl":
         return http("PUT", "/api/ctl?char=" + urllib.parse.quote(a["char"]), a["command"])
     if name == "pve_get_file":

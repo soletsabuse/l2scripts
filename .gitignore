@@ -10,3 +10,7 @@
 
 # PTS geodata regions (hundreds of MB, local only)
 PvePanel/data/geodata/
+# the brain's API key and the private dialogs: never committed
+PvePanel/cfg/brain.json
+PvePanel/cfg/chat.json
+*.flowst

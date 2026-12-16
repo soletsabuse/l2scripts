@@ -1,0 +1,254 @@
+{
+ "_about": "The bricks a flow is built from. The panel's Flows page and the MCP tools (pve_flow_catalog / pve_flow_put) both read THIS file: add a brick here when the engine (pve.txt: FlowEnter for do, FlowCondOk for on) learns one.",
+ "groups": {
+  "fight": {
+   "t": "Fight",
+   "c": "#ff8a5c",
+   "d": "how he farms: the mode, the pull, the skills"
+  },
+  "place": {
+   "t": "Place",
+   "c": "#5fd39a",
+   "d": "where he is: areas, spots, the town, another location"
+  },
+  "people": {
+   "t": "People",
+   "c": "#c792ff",
+   "d": "other players near him or his spot"
+  },
+  "chat": {
+   "t": "Chat",
+   "c": "#ff7eb6",
+   "d": "what people write to him and what the AI made of it"
+  },
+  "other": {
+   "t": "Other",
+   "c": "#8fa3bd",
+   "d": "time, the log, plumbing"
+  }
+ },
+ "events": {
+  "ask_time": "asked how long we farm here / when the spot frees up",
+  "accuse": "called us a bot",
+  "check": "tests whether a live person answers (\"u here?\", \"?\")",
+  "claim": "says the spot is his, tells us to leave",
+  "hostile": "threatens or insults",
+  "other": "anything else addressed to us"
+ },
+ "do": {
+  "farm": {
+   "g": "fight",
+   "t": "Farm mode",
+   "a": "solo | pack | rooms",
+   "k": "enum",
+   "o": [
+    "solo",
+    "pack",
+    "rooms"
+   ],
+   "d": "the farm mode while in this state",
+   "def": "pack"
+  },
+  "pull_size": {
+   "g": "fight",
+   "t": "Pull size",
+   "a": "6 | 4-8",
+   "k": "num",
+   "d": "gather this many mobs; a range draws a fresh random on every entry",
+   "def": "6"
+  },
+  "radius": {
+   "g": "fight",
+   "t": "Target radius",
+   "a": "900 | 800-1200",
+   "k": "num",
+   "d": "targets only this close to the state's spot; a range draws a fresh random on every entry",
+   "def": "900"
+  },
+  "corner": {
+   "g": "fight",
+   "t": "Corner the pack",
+   "a": "0 | 1",
+   "k": "bool",
+   "d": "the gathered pack is led behind a corner first",
+   "def": "1"
+  },
+  "roam": {
+   "g": "fight",
+   "t": "Roam when idle",
+   "a": "0 | 1",
+   "k": "bool",
+   "d": "walk the spots when there is nothing to kill (overrides the Map page)",
+   "def": "1"
+  },
+  "preset": {
+   "g": "fight",
+   "t": "Fight preset",
+   "a": "name",
+   "k": "preset",
+   "d": "put on the fight preset preset-<name>.pve (skills, rules, mobs); the character's own profile comes back when the panel re-saves him"
+  },
+  "pause": {
+   "g": "fight",
+   "t": "Stand by",
+   "a": "",
+   "k": "none",
+   "d": "no farm: he stands (mobs hitting him are still fought, alerts stay on)"
+  },
+  "area": {
+   "g": "place",
+   "t": "Farm area",
+   "a": "k | next",
+   "k": "area",
+   "d": "farm INSIDE the map's farm area #k; 'next' steps to the next area on every entry - a self-loop walks them all",
+   "def": "next"
+  },
+  "spot": {
+   "g": "place",
+   "t": "Farm spot",
+   "a": "k | next",
+   "k": "spot",
+   "d": "farm round the map's F-spot #k (0-based); 'next' steps to the next star on every entry",
+   "def": "next"
+  },
+  "town": {
+   "g": "place",
+   "t": "Town trip",
+   "a": "",
+   "k": "none",
+   "d": "on entering: finish the mobs on him, teleport to town, the buffer, the supplies. With 'pause' he then WAITS in town; without it he comes back by the map's way"
+  },
+  "loc": {
+   "g": "place",
+   "t": "Switch location",
+   "a": "name",
+   "k": "loc",
+   "d": "another map / way (and fight preset, if the location names one) from loc-<name>.pve; he travels there by the new map's way"
+  },
+  "say": {
+   "g": "other",
+   "t": "Log a line",
+   "a": "text",
+   "k": "text",
+   "d": "a line into the log on entering the state"
+  },
+  "alert": {
+   "g": "other",
+   "t": "Alert",
+   "a": "text",
+   "k": "text",
+   "d": "an alert (sound + blink) on entering the state"
+  }
+ },
+ "on": {
+  "cleared": {
+   "g": "fight",
+   "t": "Nothing to kill",
+   "a": "sec",
+   "k": "time",
+   "d": "no takeable mobs around for this long (counts once he arrived at the spot / area)",
+   "def": "15"
+  },
+  "kills": {
+   "g": "fight",
+   "t": "Kills made",
+   "a": "n",
+   "k": "num",
+   "d": "this many mobs killed since entering the state",
+   "def": "100"
+  },
+  "hp_below": {
+   "g": "fight",
+   "t": "HP below",
+   "a": "pct",
+   "k": "num",
+   "d": "my HP under this many percent",
+   "def": "30"
+  },
+  "pk": {
+   "g": "people",
+   "t": "Killed by a player",
+   "a": "",
+   "k": "none",
+   "d": "he died with a player in it: one was hitting him, or a stranger stood within 1500"
+  },
+  "players": {
+   "g": "people",
+   "t": "Stranger near me",
+   "a": "dist",
+   "k": "num",
+   "d": "a stranger (not party, not friends) closer than dist of ME",
+   "def": "1000"
+  },
+  "noplayers": {
+   "g": "people",
+   "t": "Nobody near me",
+   "a": "dist sec",
+   "k": "dist_time",
+   "d": "no strangers within dist of me for this long",
+   "def": "1500 90"
+  },
+  "taken": {
+   "g": "people",
+   "t": "Spot is taken",
+   "a": "dist",
+   "k": "num",
+   "d": "a stranger closer than dist of the state's SPOT / area - it is claimed, move on",
+   "def": "1300"
+  },
+  "free": {
+   "g": "people",
+   "t": "Spot is free",
+   "a": "dist sec",
+   "k": "dist_time",
+   "d": "nobody within dist of the state's spot for this long - it came free",
+   "def": "1300 60"
+  },
+  "watched": {
+   "g": "people",
+   "t": "Still being watched",
+   "a": "dist sec",
+   "k": "dist_time",
+   "d": "the one who checked or accused us still stands within dist this long after our answer - he is watching",
+   "def": "3000 3m-5m"
+  },
+  "event": {
+   "g": "chat",
+   "t": "The AI read a line as",
+   "a": "ask_time | accuse | check | claim | hostile | other",
+   "k": "event",
+   "d": "a private message or a line said nearby, and what it WAS (needs the flow's talk rules)",
+   "def": "accuse"
+  },
+  "pm": {
+   "g": "chat",
+   "t": "Any private message",
+   "a": "",
+   "k": "none",
+   "d": "a private message came while in this state (no AI needed)"
+  },
+  "time": {
+   "g": "other",
+   "t": "Time in the state",
+   "a": "60 | 90s | 5m | 1m-3m",
+   "k": "time",
+   "d": "this long in the state; a range draws a fresh random on every entry",
+   "def": "5m"
+  },
+  "back": {
+   "g": "other",
+   "t": "Back on the map",
+   "a": "",
+   "k": "none",
+   "d": "he is back on the map: the town trip / the location switch arrived"
+  },
+  "always": {
+   "g": "other",
+   "t": "At once",
+   "a": "",
+   "k": "none",
+   "d": "fires right away (the state just runs its actions)"
+  }
+ },
+ "_fields": "g = group, t = title, a = argument syntax, k = argument kind, o = allowed values, def = a sane default argument, d = what it does"
+}

@@ -303,6 +303,24 @@
   #wayBox .wcard, #friendBox .wcard, #flowHelp .wcard { width: min(600px, 92vw); max-height: 82vh; overflow: auto; background: var(--panel); border: 1px solid var(--line2);
     border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); }
   #wayBox h3, #friendBox h3, #flowHelp h3 { margin: 0 0 10px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  /* the flow editor: bricks */
+  #flowEd .stname { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; }
+  #flowEd .stdesc { width: 100%; margin: 8px 0 4px; resize: vertical; font-size: 12px; line-height: 1.5; color: var(--muted); }
+  #flowEd h3.bh { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 8px; }
+  #flowEd .brick { border: 1px solid var(--line); border-left: 3px solid var(--line2); border-radius: 10px; background: var(--panel2); padding: 8px 9px 7px; margin-bottom: 7px; }
+  #flowEd .brow { flex-wrap: nowrap; gap: 6px; align-items: center; margin-bottom: 5px; }
+  #flowEd .bsel { flex: 1; min-width: 0; font-weight: 600; }
+  #flowEd .gtag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; width: 46px; flex: none; }
+  #flowEd .goto { font-size: 11px; color: var(--muted); width: 46px; flex: none; text-transform: uppercase; letter-spacing: .07em; }
+  #flowEd .bd, .bpal .bd { font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+  .gdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .bpal { border: 1px solid var(--line2); border-radius: 10px; padding: 8px; margin: 6px 0 4px; background: var(--panel); }
+  .bpal .bpalh { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; margin: 8px 2px 5px; }
+  .bpal .bpalh:first-child { margin-top: 0; }
+  .bpal .bpalh .dim { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .bpal .bpick { display: block; width: 100%; text-align: left; border: 1px solid var(--line); border-left: 3px solid var(--line2); border-radius: 8px; background: var(--panel2); padding: 6px 9px; margin-bottom: 4px; cursor: pointer; }
+  .bpal .bpick:hover { border-color: var(--line2); filter: brightness(1.18); }
+  .blegend { margin-top: 14px; font-size: 12px; line-height: 1.9; color: var(--muted); }
   #flowHelp .wcard { width: min(900px, 94vw); max-height: 88vh; }
   #flowHelp h4 { margin: 16px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
   #flowHelp p, #flowHelp li { line-height: 1.65; margin: 0 0 4px; }
@@ -346,6 +364,7 @@
     </div>
     <span id="saveState" class="pill"></span>
     <button id="go" class="start">Start</button>
+    <button id="flowReset" class="ghost" title="The flow starts over from its start state: no waiting out a rest in town, nobody watched, no death remembered. For tests and for «go farm now»">↺ Restart flow</button>
   </header>
 
   <nav id="side">
@@ -461,7 +480,7 @@
     <!-- ===== flows: the state machine over the farm, drawn as a schema ===== -->
     <section class="page" id="pgFlows" data-page="flows" hidden>
       <div class="ph"><h2>Flows</h2><span class="sub">custom modes with NO code: states made of ready primitives + transitions ("a stranger near → hide at spot 1"); the running state glows on the schema</span><span class="sp"></span><button id="flowHelpBtn" title="How flows work, every action and condition, ready recipes">? Guide</button></div>
-      <div style="display:grid; grid-template-columns: 300px 1fr 330px; gap: 12px; min-height: 0; flex: 1">
+      <div style="display:grid; grid-template-columns: 300px 1fr 400px; gap: 12px; min-height: 0; flex: 1">
         <div class="card scroll">
           <h3>Flow of this character</h3>
           <select id="flowSel" style="width:100%"></select>
@@ -471,10 +490,12 @@
           <h3 style="margin-top:14px">Add to the schema</h3>
           <div class="row"><button id="flowAddState">+ State</button></div>
           <div class="hint" style="margin-top:10px; line-height:1.7">A STATE is a set of ready primitives (farm mode, spot, corner, pause…) applied while the bot sits in it. A TRANSITION fires on its condition and moves the bot to another state. Drag the boxes; click one to edit. Every change saves itself — the bots re-read the flow within 3 s.</div>
-          <h3 style="margin-top:14px">AI / outside control</h3>
-          <div class="hint" style="line-height:1.7">Read the bot: <b class="mono">GET /api/file?name=&lt;char&gt;.pve.json</b> (players, mobs, hp, flow state).<br>
-          Command it: <b class="mono">PUT /api/ctl?char=&lt;char&gt;</b>, body = <b class="mono">goto &lt;state&gt;</b> · <b class="mono">spot &lt;k&gt;</b> · <b class="mono">say &lt;text&gt;</b> · <b class="mono">run 0|1</b>. The answer lands in the json ("ctl").<br>
-          MCP server for an LLM: <b class="mono">PvePanel\mcp\</b> (see its README).</div>
+          <h3 style="margin-top:14px">AI talks to people <span class="sub" id="brainDot"></span></h3>
+          <textarea id="flowTalk" rows="8" style="width:100%; resize:vertical" placeholder="How the characters on this flow answer people - plain words, one rule per line:&#10;English only, short, lowercase, like a tired player&#10;asked how long we farm: 1-2 hours&#10;called a bot: tell him off, rude broken English"></textarea>
+          <div class="hint" style="line-height:1.6">An AI answers private messages and what is said next to the character, knowing where he farms, who stands near and for how long. Empty = nobody is answered. What a line WAS reaches the schema as <b class="mono">on=event …</b>.</div>
+          <div class="mapstat" id="brainStat" style="margin-top:8px">—</div>
+          <div class="row" style="margin-top:6px; flex-wrap:nowrap"><input id="brainKey" type="password" placeholder="Anthropic API key (sk-ant-…)" style="flex:1; min-width:0" autocomplete="off"><button id="brainKeySave" class="ghost">Save</button></div>
+          <div class="hint" style="margin-top:10px; line-height:1.6">Outside control: <b class="mono">PUT /api/ctl?char=…</b>, MCP server in <b class="mono">PvePanel\mcp\</b> (see its README).</div>
         </div>
         <div class="card" style="display:flex; flex-direction:column; min-height:0; padding:8px">
           <svg id="flowSvg" style="flex:1; min-height:0; width:100%; cursor:default"></svg>
@@ -2128,34 +2149,18 @@ function renderAlerts() {
 
 // ===================== FLOWS (cfg\flow-<name>.pve): the state machine, drawn and edited here =====================
 // the catalog of the engine's primitives - the user builds modes from these, NO code
-const FLOW_DO = {
-  farm: { a: 'solo | pack | rooms', d: 'the farm mode while in this state' },
-  corner: { a: '0 | 1', d: 'the gathered pack is led behind a corner first' },
-  pause: { a: '', d: 'stand by: no farm (mobs hitting us are still fought, alerts stay on)' },
-  area: { a: 'k | next', d: "farm INSIDE the map's farm-area polygon #k (the F-area tool, numbered on the map) - no radius needed; 'next' steps to the next area on every entry, a self-loop walks them all" },
-  spot: { a: 'k | next', d: "farm round the map's F-spot #k (0-based); 'next' steps to the NEXT star each time the state is entered - a self-loop walks them all, however many are drawn" },
-  radius: { a: '900 | 800-1200', d: "targets only this close to the state's spot; a range draws a fresh random on every entry" },
-  pull_size: { a: '6 | 4-8', d: 'gather this many mobs in this state; a range draws a fresh random on every entry' },
-  roam: { a: '0 | 1', d: 'walk the spots when idle (overrides the Map page)' },
-  town: { a: '', d: 'the town trip on entering: teleport, the buffer, the supplies - the way back drives him home by the map\'s way; pair with "on=back"' },
-  loc: { a: 'name', d: 'switch the LOCATION: the map / geo / way (and a preset= fight profile, if the loc names one) come from loc-<name>.pve (the Presets page saves those); he travels there by the new map\'s way. Survives the states - switch back with another loc' },
-  preset: { a: 'name', d: 'put on the FIGHT preset preset-<name>.pve (skills, rules, mobs) - another farm, another fight; the character\'s own profile comes back when the panel re-saves him' },
-  say: { a: 'text', d: 'a line into the log on entering the state' },
-  alert: { a: 'text', d: 'an alert (sound + blink) on entering the state' },
-};
-const FLOW_ON = {
-  players: { a: 'dist', d: 'a stranger (not party, not friends) closer than dist OF ME' },
-  noplayers: { a: 'dist sec', d: 'no strangers within dist of me for the given time' },
-  taken: { a: 'dist', d: "a stranger closer than dist OF THE STATE'S SPOT - it is claimed, move on" },
-  free: { a: 'dist sec', d: "nobody within dist of the state's spot for the given time - it came free" },
-  time: { a: '60 | 90s | 5m | 1m-3m', d: 'this long in the state; a range draws a fresh random on every entry' },
-  hp_below: { a: 'pct', d: 'my HP under pct %' },
-  cleared: { a: 'sec', d: 'no takeable mobs around for the given time (holds until he arrives at the spot/area)' },
-  kills: { a: 'n', d: 'n mobs killed since entering' },
-  pm: { a: '', d: 'a private message came while in this state' },
-  back: { a: '', d: 'he is back on the map (the town trip / the location switch arrived)' },
-  always: { a: '', d: 'fires at once (the state just runs its do= lines)' },
-};
+// the bricks (actions, conditions, their groups) live in flow_catalog.json: this page and the
+// MCP tools read the same file, so what the editor offers is what an AI may build from
+let FLOW_DO = {}, FLOW_ON = {}, FLOW_GROUPS = {}, FLOW_EVENTS = [], FLOW_EVENT_D = {};
+const gcol = g => (FLOW_GROUPS[g] || {}).c || '#8fa3bd';
+const brickOf = (cat, line) => cat[(String(line).trim().split(/\s+/)[0] || '').toLowerCase()] || null;
+setTimeout(async () => {
+  try {
+    const c = JSON.parse(await (await apiGet('/api/flow/catalog')).text());
+    FLOW_DO = c.do; FLOW_ON = c.on; FLOW_GROUPS = c.groups; FLOW_EVENT_D = c.events; FLOW_EVENTS = Object.keys(c.events);
+    drawFlow(); flowEdRender();
+  } catch (e) { toast('The flow bricks did not load: ' + e.message); }
+}, 0);
 let curFlow = null, curFlowName = '', flowSelSt = -1, flowSaveT = 0, flowDrag = null;
 function sv(tag, a, ...kids) {
   const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -2164,7 +2169,7 @@ function sv(tag, a, ...kids) {
   return e;
 }
 function flowParse(text) {
-  const f = { name: '', start: '', states: [], trans: [] };
+  const f = { name: '', start: '', talk: [], states: [], trans: [] };
   let k = -1;
   const pend = [];
   for (const raw of text.split(/\r?\n/)) {
@@ -2173,7 +2178,9 @@ function flowParse(text) {
     const key = s.slice(0, p).trim().toLowerCase(), v = s.slice(p + 1).trim();
     if (key === 'flow') f.name = v;
     else if (key === 'start') f.start = v;
-    else if (key === 'state') { f.states.push({ id: v, do: [], x: 0, y: 0 }); k = f.states.length - 1; }
+    else if (key === 'talk') f.talk.push(v);
+    else if (key === 'state') { f.states.push({ id: v, desc: '', do: [], x: 0, y: 0 }); k = f.states.length - 1; }
+    else if (key === 'desc' && k >= 0) f.states[k].desc = v;
     else if (key === 'do' && k >= 0) f.states[k].do.push(v);
     else if (key === 'on' && k >= 0) { const m = v.split(' -> '); if (m.length === 2) pend.push({ from: k, cond: m[0].trim(), toId: m[1].trim() }); }
     else if (key === 'pos') { const m = v.split(/\s+/); const st = f.states.find(x => x.id === m[0]); if (st) { st.x = num(m[1], 0); st.y = num(m[2], 0); } }
@@ -2186,8 +2193,11 @@ function flowParse(text) {
 }
 function flowText(f) {
   const L = ['# flow "' + (f.name || curFlowName) + '" - the panel\'s Flows page draws and edits this', 'flow=' + (f.name || curFlowName), 'start=' + f.start];
+  // how the AI talks to people for the characters on this flow (the brain reads these lines)
+  for (const t of f.talk || []) if (t.trim()) L.push('talk=' + t.trim());
   f.states.forEach((st, i) => {
     L.push('', 'state=' + st.id);
+    if ((st.desc || '').trim()) L.push('desc=' + st.desc.replace(/\s+/g, ' ').trim());
     for (const d of st.do) L.push('do=' + d);
     for (const t of f.trans) if (t.from === i && f.states[t.to]) L.push('on=' + t.cond + ' -> ' + f.states[t.to].id);
   });
@@ -2197,14 +2207,49 @@ function flowText(f) {
 }
 async function loadFlow(name) {
   curFlow = null; curFlowName = name; flowSelSt = -1;
-  if (!name) { drawFlow(); flowEdRender(); return; }
+  if (!name) { drawFlow(); flowEdRender(); flowTalkShow(); return; }
   try {
     const r = await apiGet('/api/file?name=' + encodeURIComponent('flow-' + name + '.pve'));
     if (r.status !== 204) curFlow = flowParse(await r.text());
   } catch (e) {}
-  if (!curFlow) curFlow = { name, start: '', states: [], trans: [] };
-  drawFlow(); flowEdRender();
+  if (!curFlow) curFlow = { name, start: '', talk: [], states: [], trans: [] };
+  drawFlow(); flowEdRender(); flowTalkShow();
 }
+// the talk text of the flow: the brain (mcp\pve_brain.py) reads the talk= lines of the flow file
+function flowTalkShow() {
+  const t = $('flowTalk'); if (!t) return;
+  t.disabled = !curFlow;
+  t.value = curFlow ? (curFlow.talk || []).join('\n') : '';
+}
+$('flowTalk').oninput = () => { if (!curFlow) return; curFlow.talk = $('flowTalk').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean); flowSave(); };
+async function brainPoll() {
+  if (!$('brainStat') || $('brainStat').offsetParent === null) return;
+  try {
+    const b = await (await apiGet('/api/brain')).json();
+    const via = { api: 'the API key ' + (b.key || ''), cli: 'the Claude Code login (no key set)', keywords: 'no AI reachable: canned lines only' }[b.via] || '—';
+    $('brainDot').textContent = b.running ? '● on' : '○ off';
+    $('brainDot').style.color = b.running ? 'var(--ok)' : 'var(--muted)';
+    $('brainStat').textContent = (b.running ? 'Answers through ' + via + (b.model ? ' · ' + b.model : '') : 'The brain is not running' + (b.why ? ': ' + b.why : '')) + (b.last ? '\n' + b.last : '');
+    $('brainKey').placeholder = b.key ? 'key set: ' + b.key + ' (paste a new one to replace)' : 'Anthropic API key (sk-ant-…)';
+  } catch (e) {}
+}
+setInterval(brainPoll, 4000);
+$('brainKeySave').onclick = async () => {
+  const k = $('brainKey').value.trim();
+  try {
+    const r = await fetch('/api/brain', { method: 'PUT', headers: HDR, body: JSON.stringify({ api_key: k }) });
+    if (!r.ok) throw new Error(await r.text());
+    $('brainKey').value = ''; toast(k ? 'API key saved' : 'API key removed'); brainPoll();
+  } catch (e) { toast('Key not saved: ' + e.message); }
+};
+$('flowReset').onclick = async () => {
+  if (!cur) return;
+  try {
+    const r = await fetch('/api/ctl?char=' + encodeURIComponent(cur), { method: 'PUT', headers: HDR, body: 'reset' });
+    if (!r.ok) throw new Error(await r.text());
+    toast('The flow of ' + charLabel(cur) + ' starts over');
+  } catch (e) { toast('Not reset: ' + e.message); }
+};
 function flowSave() {
   clearTimeout(flowSaveT);
   flowSaveT = setTimeout(async () => {
@@ -2215,6 +2260,15 @@ function flowSave() {
     } catch (e) { toast('Flow not saved: ' + e.message); }
   }, 500);
 }
+function flowWrap(t, n) {
+  const out = []; let cur = '';
+  for (const w of String(t || '').split(/\s+/).filter(Boolean)) {
+    if ((cur + ' ' + w).trim().length > n && cur) { out.push(cur); cur = w; } else cur = (cur + ' ' + w).trim();
+  }
+  if (cur) out.push(cur);
+  if (out.length > 3) { out.length = 3; out[2] = out[2].slice(0, n - 1) + '…'; }
+  return out;
+}
 function drawFlow() {
   const svg = $('flowSvg'); if (!svg) return;
   svg.textContent = '';
@@ -2223,53 +2277,72 @@ function drawFlow() {
   const f = curFlow, s = ST(), liveSt = s && s.flow && s.flow.file === curFlowName ? s.flow.state : '';
   svg.append(sv('defs', null, sv('marker', { id: 'arr', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
     sv('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#5a7da8' }))));
-  const W = 190, HH = 30, LH = 14;
-  const box = st => ({ w: W, h: HH + st.do.length * LH + 6 });
-  // edges first (under the boxes); several between the same pair each get their own bow, so
-  // the labels never sit on each other
+  // a box: the name, what the state is for, its actions, and the loops into itself (a loop drawn
+  // as an arrow says nothing and seven of them hid the box: they are lines of the box now)
+  const W = 240, HH = 32, LH = 16;
+  const lay = (st, i) => {
+    const desc = flowWrap(st.desc, 38), loops = f.trans.filter(t => t.from === i && t.to === i);
+    return { w: W, desc, loops, h: HH + desc.length * 14 + (desc.length ? 6 : 0) + st.do.length * LH + (loops.length ? 8 + loops.length * LH : 0) + 8 };
+  };
+  const boxes = f.states.map(lay);
   const pairSeen = {};
   f.trans.forEach((t, ti) => {
-    const A = f.states[t.from], B = f.states[t.to]; if (!A || !B) return;
-    const a = box(A), b = box(B);
-    const key = t.from + '>' + t.to, par = pairSeen[key] || 0;
+    const A = f.states[t.from], B = f.states[t.to]; if (!A || !B || t.from === t.to) return;
+    const a = boxes[t.from], b = boxes[t.to];
+    const key = Math.min(t.from, t.to) + '>' + Math.max(t.from, t.to), par = pairSeen[key] || 0;
     pairSeen[key] = par + 1;
-    let lx, ly, d;
-    if (t.from === t.to) {
-      const lift = 45 + par * 26;
-      d = 'M ' + (A.x + a.w - 20) + ' ' + A.y + ' C ' + (A.x + a.w + 50) + ' ' + (A.y - lift) + ' ' + (A.x + a.w - 90) + ' ' + (A.y - lift) + ' ' + (A.x + a.w - 70) + ' ' + A.y;
-      lx = A.x + a.w - 30; ly = A.y - lift + 7;
-    } else {
-      const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1;
-      // the bow grows per parallel edge (and flips for the way back), the label rides its middle
-      const bow = 18 + par * 26;
-      const ox = -dy / L * bow, oy = dx / L * bow, mx = (A.x + a.w / 2 + B.x + b.w / 2) / 2 + ox, my = (A.y + a.h / 2 + B.y + b.h / 2) / 2 + oy;
-      const p1 = edgePt(A, a, mx, my), p2 = edgePt(B, b, mx, my);
-      d = 'M ' + p1.x + ' ' + p1.y + ' Q ' + mx + ' ' + my + ' ' + p2.x + ' ' + p2.y;
-      lx = mx; ly = my - 4;
-    }
-    svg.append(sv('path', { d, fill: 'none', stroke: '#3c5578', 'stroke-width': 1.6, 'marker-end': 'url(#arr)' }));
-    svg.append(sv('text', { x: lx, y: ly, fill: '#8fb4e3', 'font-size': 11, 'text-anchor': 'middle', style: 'cursor:pointer; paint-order:stroke', stroke: '#0d1117', 'stroke-width': 3, onclick: () => { flowSelSt = t.from; flowEdRender(); } }, t.cond));
+    const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1, side = t.from < t.to ? 1 : -1;
+    // every edge between the same two boxes gets its own bow, so the labels never sit on each other
+    const bow = (22 + par * 30) * side;
+    const ox = -dy / L * bow * side, oy = dx / L * bow * side;
+    const mx = (A.x + a.w / 2 + B.x + b.w / 2) / 2 + ox, my = (A.y + a.h / 2 + B.y + b.h / 2) / 2 + oy;
+    const p1 = edgePt(A, a, mx, my), p2 = edgePt(B, b, mx, my);
+    const m = brickOf(FLOW_ON, t.cond), col = gcol(m && m.g);
+    svg.append(sv('path', { d: 'M ' + p1.x + ' ' + p1.y + ' Q ' + mx + ' ' + my + ' ' + p2.x + ' ' + p2.y, fill: 'none', stroke: col, 'stroke-opacity': .55, 'stroke-width': 1.6, 'marker-end': 'url(#arr)' }));
+    const tw = t.cond.length * 6.3 + 16, lx = (p1.x + 2 * mx + p2.x) / 4, ly = (p1.y + 2 * my + p2.y) / 4;
+    const g = sv('g', { style: 'cursor:pointer', onclick: () => { flowSelSt = t.from; drawFlow(); flowEdRender(); } },
+      sv('title', null, (m ? m.t + ': ' + m.d : t.cond) + '  →  ' + B.id),
+      sv('rect', { x: lx - tw / 2, y: ly - 10, width: tw, height: 20, rx: 10, fill: '#0e141f', stroke: col, 'stroke-opacity': .7 }),
+      sv('text', { x: lx, y: ly + 4, fill: col, 'font-size': 11, 'text-anchor': 'middle' }, t.cond));
+    svg.append(g);
   });
   function edgePt(S, bb, tx, ty) {
     const cx = S.x + bb.w / 2, cy = S.y + bb.h / 2, dx = tx - cx, dy = ty - cy;
     const sx = dx !== 0 ? (bb.w / 2) / Math.abs(dx) : 1e9, sy = dy !== 0 ? (bb.h / 2) / Math.abs(dy) : 1e9, t = Math.min(sx, sy);
     return { x: cx + dx * t, y: cy + dy * t };
   }
-  // the boxes
   f.states.forEach((st, i) => {
-    const bb = box(st), act = st.id === liveSt, sel = i === flowSelSt, start = st.id === curFlow.start;
+    const bb = boxes[i], act = st.id === liveSt, sel = i === flowSelSt, start = st.id === curFlow.start;
     const g = sv('g', { transform: 'translate(' + st.x + ',' + st.y + ')', style: 'cursor:grab',
       onmousedown: e => { flowDrag = { i, dx: e.offsetX - st.x, dy: e.offsetY - st.y, moved: false }; e.preventDefault(); },
       onclick: () => { if (flowDrag && flowDrag.moved) return; flowSelSt = i; drawFlow(); flowEdRender(); } });
-    g.append(sv('rect', { width: bb.w, height: bb.h, rx: 10, fill: act ? '#14314f' : '#131a26',
-      stroke: act ? '#5aa9ff' : sel ? '#8fb4e3' : '#2a3850', 'stroke-width': act ? 2.4 : sel ? 2 : 1.2 }));
-    if (act) g.append(sv('rect', { width: bb.w, height: bb.h, rx: 10, fill: 'none', stroke: '#5aa9ff', 'stroke-width': 6, opacity: .18 }));
-    g.append(sv('text', { x: 12, y: 19, fill: act ? '#bcdcff' : '#dfe8f5', 'font-size': 13, 'font-weight': 700 },
-      (start ? '▶ ' : '') + st.id + (act && s.flow ? ' · ' + s.flow.secs + 's' : '')));
-    st.do.forEach((d, j) => g.append(sv('text', { x: 12, y: HH + 8 + j * LH, fill: '#9aa7b8', 'font-size': 11 }, d)));
+    if (act) g.append(sv('rect', { x: -4, y: -4, width: bb.w + 8, height: bb.h + 8, rx: 14, fill: 'none', stroke: '#5aa9ff', 'stroke-width': 5, opacity: .18 }));
+    g.append(sv('rect', { width: bb.w, height: bb.h, rx: 12, fill: act ? '#13283f' : '#121925',
+      stroke: act ? '#5aa9ff' : sel ? '#9ec3f3' : '#293649', 'stroke-width': act ? 2.2 : sel ? 2 : 1.2 }));
+    g.append(sv('text', { x: 14, y: 21, fill: act ? '#cfe6ff' : '#e6edf7', 'font-size': 13.5, 'font-weight': 700 }, (start ? '▶ ' : '') + st.id));
+    if (act && s.flow) g.append(sv('text', { x: bb.w - 12, y: 21, fill: '#7fb6f5', 'font-size': 11, 'text-anchor': 'end' }, fmtFlowSecs(s.flow.secs)));
+    let y = HH;
+    bb.desc.forEach(ln => { g.append(sv('text', { x: 14, y: y + 8, fill: '#8494aa', 'font-size': 11, 'font-style': 'italic' }, ln)); y += 14; });
+    if (bb.desc.length) y += 6;
+    st.do.forEach(d => {
+      const m = brickOf(FLOW_DO, d), arg = d.slice((d.split(' ')[0] || '').length + 1);
+      g.append(sv('circle', { cx: 18, cy: y + 5, r: 3, fill: gcol(m && m.g) }),
+        sv('text', { x: 28, y: y + 9, fill: '#c3cfdf', 'font-size': 11.5 }, sv('title', null, m ? m.d : d), (m ? m.t : d) + (m && arg ? ': ' + arg : '')));
+      y += LH;
+    });
+    if (bb.loops.length) {
+      g.append(sv('line', { x1: 12, y1: y + 3, x2: bb.w - 12, y2: y + 3, stroke: '#222d3d' }));
+      y += 8;
+      bb.loops.forEach(t => {
+        const m = brickOf(FLOW_ON, t.cond);
+        g.append(sv('text', { x: 14, y: y + 9, fill: gcol(m && m.g), 'font-size': 11 }, sv('title', null, (m ? m.t + ': ' + m.d : t.cond) + ' - the state runs its actions again'), '↻ ' + t.cond));
+        y += LH;
+      });
+    }
     svg.append(g);
   });
 }
+function fmtFlowSecs(n) { n = +n || 0; return n < 90 ? n + ' s' : n < 5400 ? Math.round(n / 60) + ' min' : (n / 3600).toFixed(1) + ' h'; }
 document.addEventListener('mousemove', e => {
   if (!flowDrag || !curFlow) return;
   const svg = $('flowSvg'), r = svg.getBoundingClientRect();
@@ -2278,22 +2351,35 @@ document.addEventListener('mousemove', e => {
   flowDrag.moved = true; drawFlow();
 });
 document.addEventListener('mouseup', () => { if (flowDrag) { if (flowDrag.moved) flowSave(); setTimeout(() => flowDrag = null, 0); } });
+let flowPal = '';   // which "add a brick" palette is open: '' | 'do' | 'on'
 function flowEdRender() {
   const ed = $('flowEd'); if (!ed) return;
   ed.textContent = '';
   const f = curFlow, i = flowSelSt, st = f && f.states[i];
-  if (!st) { ed.append(el('div', { class: 'dim', text: f ? 'Click a state on the schema to edit it' : 'No flow picked' })); return; }
+  if (!st) {
+    ed.append(el('div', { class: 'dim', style: 'line-height:1.7', text: f ? 'Click a state on the schema to edit it.' : 'No flow picked.' }));
+    if (f) {
+      const lg = el('div', { class: 'blegend' }, el('h3', { text: 'The bricks' }));
+      for (const [g, gm] of Object.entries(FLOW_GROUPS)) lg.append(el('div', null, el('span', { class: 'gdot', style: 'background:' + gm.c }), el('b', { text: gm.t, style: 'color:' + gm.c }), ' — ' + gm.d));
+      ed.append(lg);
+    }
+    return;
+  }
   const ch = () => { flowSave(); drawFlow(); };
-  ed.append(el('h3', null, 'State ', el('b', { text: st.id })));
-  const idIn = el('input', { value: st.id, style: 'width:100%' });
+  const isStart = curFlow.start === st.id;
+  const idIn = el('input', { class: 'stname', value: st.id, title: 'The name of the state (letters, digits, _ and -)' });
   idIn.onchange = () => { const n = idIn.value.trim().replace(/[^A-Za-z0-9_-]+/g, '_'); if (!n) return;
     if (curFlow.start === st.id) curFlow.start = n; st.id = n; ch(); flowEdRender(); };
-  ed.append(el('div', { class: 'f' }, el('label', { text: 'Name' }), idIn));
-  const sb = el('button', { class: curFlow.start === st.id ? '' : 'ghost', text: curFlow.start === st.id ? '▶ the start state' : 'Make it the start', onclick: () => { curFlow.start = st.id; ch(); flowEdRender(); } });
-  ed.append(el('div', { class: 'row', style: 'margin:4px 0 10px' }, sb,
-    el('button', { class: 'ghost danger', text: 'Delete state', onclick: () => {
+  ed.append(el('div', { class: 'row', style: 'flex-wrap:nowrap; gap:6px' }, idIn,
+    el('button', { class: isStart ? 'primary' : 'ghost', text: isStart ? '▶ start' : 'make start', title: 'The flow begins in the start state', onclick: () => { curFlow.start = st.id; ch(); flowEdRender(); } }),
+    el('button', { class: 'icon ghost danger', text: '🗑', title: 'Delete this state and its transitions', onclick: () => {
+      if (!confirm('Delete the state ' + st.id + '?')) return;
       curFlow.trans = curFlow.trans.filter(t => t.from !== i && t.to !== i).map(t => ({ from: t.from - (t.from > i ? 1 : 0), cond: t.cond, to: t.to - (t.to > i ? 1 : 0) }));
       curFlow.states.splice(i, 1); flowSelSt = -1; ch(); flowEdRender(); } })));
+  const ds = el('textarea', { rows: 2, class: 'stdesc', placeholder: 'What this state is for — a line for you (and for an AI that edits the flow). Shown on the schema.' });
+  ds.value = st.desc || '';
+  ds.onchange = () => { st.desc = ds.value.replace(/\s+/g, ' ').trim(); ch(); };
+  ed.append(ds);
   // the args control knows WHAT may go there: enumerable values come as a dropdown (the map's
   // real stars for "spot", the saved loc presets for "loc"), plain numbers as a number box,
   // no-argument verbs show nothing
@@ -2340,8 +2426,15 @@ function flowEdRender() {
   }
   function condControl(cw, ca, onCh) {
     const meta = FLOW_ON[cw] || {};
-    if (cw === 'pm' || cw === 'always' || cw === 'back' || cw === 'anywhere') return el('span', { class: 'dim', text: '—', style: 'width:84px' });
-    if (cw === 'noplayers' || cw === 'free') {
+    if (cw === 'event') {
+      const cur = (ca || '').trim() || 'accuse';
+      const s = el('select', { title: meta.d || '', style: 'width:110px' }, ...FLOW_EVENTS.map(k => el('option', { value: k, text: k, title: FLOW_EVENT_D[k] || '', selected: k === cur })));
+      s.onchange = () => onCh(s.value);
+      if (!(ca || '').trim()) setTimeout(() => onCh(cur), 0);
+      return s;
+    }
+    if (cw === 'pm' || cw === 'pk' || cw === 'always' || cw === 'back' || cw === 'anywhere') return el('span', { class: 'dim', text: '—', style: 'width:84px' });
+    if (cw === 'noplayers' || cw === 'free' || cw === 'watched') {
       // distance + a typed time, side by side
       const parts = (ca || '').trim().split(/\s+/);
       let sec = parts.slice(1).join('');
@@ -2353,30 +2446,67 @@ function flowEdRender() {
     }
     return numArg(ca, cw === 'time' || cw === 'cleared', onCh, meta.d || '');
   }
-  ed.append(el('h3', { text: 'Does (while in it)' }));
+  // a select of bricks, grouped the way the palette is
+  function brickSelect(cat, cur, onCh) {
+    const sl = el('select', { class: 'bsel', title: cat[cur] ? cat[cur].d : '' });
+    for (const [g, gm] of Object.entries(FLOW_GROUPS)) {
+      const ks = Object.keys(cat).filter(k => cat[k].g === g); if (!ks.length) continue;
+      const og = el('optgroup'); og.label = gm.t;
+      ks.forEach(k => og.append(el('option', { value: k, text: cat[k].t, selected: k === cur })));
+      sl.append(og);
+    }
+    if (!cat[cur]) sl.append(el('option', { value: cur, text: cur + ' (unknown)', selected: true }));
+    sl.onchange = () => onCh(sl.value);
+    return sl;
+  }
+  const withDef = (cat, k) => (k + ' ' + (cat[k].def || '')).trim();
+  // the palette: every brick of the catalog by group, one click adds it
+  function palette(cat, onPick) {
+    const box = el('div', { class: 'bpal' });
+    for (const [g, gm] of Object.entries(FLOW_GROUPS)) {
+      const ks = Object.keys(cat).filter(k => cat[k].g === g); if (!ks.length) continue;
+      box.append(el('div', { class: 'bpalh', style: 'color:' + gm.c }, el('span', { class: 'gdot', style: 'background:' + gm.c }), gm.t, el('span', { class: 'dim', text: ' — ' + gm.d })));
+      ks.forEach(k => box.append(el('button', { class: 'bpick', style: 'border-left-color:' + gm.c, onclick: () => onPick(k) },
+        el('b', { text: cat[k].t }), el('span', { class: 'mono dim', text: '  ' + k + (cat[k].a ? ' ' + cat[k].a : '') }), el('div', { class: 'bd', text: cat[k].d }))));
+    }
+    return box;
+  }
+  const brick = (m, note, ...kids) => el('div', { class: 'brick', style: 'border-left-color:' + gcol(m && m.g) }, ...kids,
+    el('div', { class: 'bd', text: note || (m ? m.d : 'unknown to this version of the panel - the bot ignores it') }));
+  const gtag = m => el('span', { class: 'gtag', style: 'color:' + gcol(m && m.g), text: m ? (FLOW_GROUPS[m.g] || {}).t || '' : '?' });
+  const xBtn = fn => el('button', { class: 'icon ghost danger', text: '✕', title: 'Remove', onclick: fn });
+
+  // ---- what the state does
+  ed.append(el('h3', { class: 'bh' }, 'Does while he is here', el('span', { class: 'sub', text: st.do.length ? '' : 'nothing special — the plain farm' })));
   st.do.forEach((d, j) => {
-    const verb = (d.split(' ')[0] || '').toLowerCase(), args = d.slice(verb.length + 1);
-    const vs = el('select', { title: FLOW_DO[verb] ? FLOW_DO[verb].d : '' }, ...Object.keys(FLOW_DO).map(k => el('option', { value: k, text: k, selected: k === verb })));
-    vs.onchange = () => { st.do[j] = vs.value; ch(); flowEdRender(); };
+    const verb = (d.split(' ')[0] || '').toLowerCase(), args = d.slice(verb.length + 1), m = FLOW_DO[verb];
+    const vs = brickSelect(FLOW_DO, verb, v => { st.do[j] = withDef(FLOW_DO, v); ch(); flowEdRender(); });
     const ac = argControl(verb, args, v => { st.do[j] = (verb + ' ' + v).trim(); ch(); });
-    ed.append(el('div', { class: 'row', style: 'margin-bottom:4px' }, vs, ac,
-      el('button', { class: 'icon ghost danger', text: '✕', onclick: () => { st.do.splice(j, 1); ch(); flowEdRender(); } })));
+    ed.append(brick(m, '', el('div', { class: 'row brow' }, gtag(m), vs, xBtn(() => { st.do.splice(j, 1); ch(); flowEdRender(); })),
+      m && m.k === 'none' ? null : el('div', { class: 'row brow' }, ac)));
   });
-  ed.append(el('div', { class: 'row', style: 'margin-bottom:10px' }, el('button', { class: 'ghost', text: '+ action', onclick: () => { st.do.push('farm pack'); ch(); flowEdRender(); } })));
-  ed.append(el('h3', { text: 'Goes to (on the condition)' }));
-  curFlow.trans.forEach((t, ti) => {
-    if (t.from !== i) return;
-    const cw = (t.cond.split(' ')[0] || '').toLowerCase(), ca = t.cond.slice(cw.length + 1);
-    const cs = el('select', { title: FLOW_ON[cw] ? FLOW_ON[cw].d : '' }, ...Object.keys(FLOW_ON).map(k => el('option', { value: k, text: k, selected: k === cw })));
-    const ts = el('select', { style: 'flex:1; min-width:80px' }, ...curFlow.states.map((x, xi) => el('option', { value: xi, text: '→ ' + x.id, selected: xi === t.to })));
-    cs.onchange = () => { t.cond = cs.value; ch(); flowEdRender(); };
-    const cc = condControl(cw, ca, v => { t.cond = (cw + ' ' + v).trim(); ch(); });
+  ed.append(el('button', { class: flowPal === 'do' ? '' : 'ghost', style: 'width:100%', text: flowPal === 'do' ? 'Pick an action ▾' : '+ Add an action', onclick: () => { flowPal = flowPal === 'do' ? '' : 'do'; flowEdRender(); } }));
+  if (flowPal === 'do') ed.append(palette(FLOW_DO, k => { st.do.push(withDef(FLOW_DO, k)); flowPal = ''; ch(); flowEdRender(); }));
+
+  // ---- when he leaves it
+  const mine = curFlow.trans.map((t, ti) => ti).filter(ti => curFlow.trans[ti].from === i);
+  ed.append(el('h3', { class: 'bh', style: 'margin-top:16px' }, 'Leaves when', el('span', { class: 'sub', text: mine.length > 1 ? 'checked top to bottom, the first that holds fires' : '' })));
+  mine.forEach((ti, n) => {
+    const t = curFlow.trans[ti];
+    const cw = (t.cond.split(' ')[0] || '').toLowerCase(), ca = t.cond.slice(cw.length + 1), m = FLOW_ON[cw];
+    const cs = brickSelect(FLOW_ON, cw, v => { t.cond = withDef(FLOW_ON, v); ch(); flowEdRender(); });
+    const cc = condControl(cw, ca, v => { t.cond = (cw + ' ' + v).trim(); ch(); if (cw === 'event') flowEdRender(); });
+    const ts = el('select', { style: 'flex:1; min-width:90px', title: 'The state he goes to. The same state = its actions run again (that is how "area next" walks the areas)' },
+      ...curFlow.states.map((x, xi) => el('option', { value: xi, text: xi === i ? '↻ ' + x.id + ' (again)' : x.id, selected: xi === t.to })));
     ts.onchange = () => { t.to = +ts.value; ch(); };
-    ed.append(el('div', { class: 'row', style: 'margin-bottom:4px' }, cs, cc, ts,
-      el('button', { class: 'icon ghost danger', text: '✕', onclick: () => { curFlow.trans.splice(ti, 1); ch(); flowEdRender(); } })));
+    const up = n > 0 ? el('button', { class: 'icon ghost', text: '↑', title: 'Check this one earlier', onclick: () => {
+      const pj = mine[n - 1], a = curFlow.trans[pj]; curFlow.trans[pj] = curFlow.trans[ti]; curFlow.trans[ti] = a; ch(); flowEdRender(); } }) : null;
+    ed.append(brick(m, cw === 'event' && FLOW_EVENT_D[ca.trim()] ? 'the AI read a private message or a line said nearby as: ' + FLOW_EVENT_D[ca.trim()] : '', el('div', { class: 'row brow' }, gtag(m), cs, up, xBtn(() => { curFlow.trans.splice(ti, 1); ch(); flowEdRender(); })),
+      m && m.k === 'none' ? null : el('div', { class: 'row brow' }, cc),
+      el('div', { class: 'row brow' }, el('span', { class: 'goto', text: 'go to' }), ts)));
   });
-  ed.append(el('div', { class: 'row' }, el('button', { class: 'ghost', text: '+ transition', onclick: () => {
-    curFlow.trans.push({ from: i, cond: 'time 60', to: i }); ch(); flowEdRender(); } })));
+  ed.append(el('button', { class: flowPal === 'on' ? '' : 'ghost', style: 'width:100%', text: flowPal === 'on' ? 'Pick a condition ▾' : '+ Add a transition', onclick: () => { flowPal = flowPal === 'on' ? '' : 'on'; flowEdRender(); } }));
+  if (flowPal === 'on') ed.append(palette(FLOW_ON, k => { curFlow.trans.push({ from: i, cond: withDef(FLOW_ON, k), to: i }); flowPal = ''; ch(); flowEdRender(); }));
 }
 // ===== the Flows guide: a tutorial inside the page. The action / condition tables are built from
 // the very catalogs the editor uses, the recipes create a real, bound flow in one click =====
@@ -2425,7 +2555,11 @@ function renderFlowHelp() {
     h4('Numbers'),
     p('Every number field has two boxes: the left one is the exact value, the right one (±) makes it a <b>random range</b> drawn fresh each time the state is entered. Times have a unit: <kbd>s</kbd> or <kbd>min</kbd>. In the file they look like <kbd>60</kbd>, <kbd>90s</kbd>, <kbd>5m</kbd>, <kbd>60-120</kbd>, <kbd>2m-4m</kbd>; distances are game units.'),
     h4('Actions — what a state does'));
-  const tab = cat => el('table', null, ...Object.entries(cat).map(([k, m]) => el('tr', null, el('td', { text: k }), el('td', { text: m.a || '—' }), el('td', { text: m.d }))));
+  const tab = cat => el('table', null, ...Object.entries(FLOW_GROUPS).flatMap(([g, gm]) => {
+    const ks = Object.entries(cat).filter(([k, m]) => m.g === g);
+    return ks.length ? [el('tr', null, el('td', { colspan: 3, style: 'color:' + gm.c + '; font-weight:700; padding-top:12px', text: gm.t + ' — ' + gm.d })),
+      ...ks.map(([k, m]) => el('tr', null, el('td', { text: k }), el('td', { text: m.a || '—' }), el('td', null, el('b', { text: m.t + '. ' }), m.d)))] : [];
+  }));
   b.append(tab(FLOW_DO), h4('Conditions — when a transition fires'), tab(FLOW_ON),
     h4('Good to know'),
     list('ul', ['An arrow from a box <b>back into itself</b> runs its actions again. That is how <kbd>area next</kbd> / <kbd>spot next</kbd> walk through all of them. Such a loop waits at least 8 seconds, so a condition that stays true does not spin it.',
@@ -2731,6 +2865,16 @@ $('sniffBack').onclick = () => sniffCmd('start');
 $('waySniff').onclick = () => sniffCmd('sniff');
 $('waySniffBack').onclick = () => sniffCmd('start');
 window.addEventListener('beforeunload', () => flushAll());
+// a link straight to a place: #flows, #flows/botSlayer, #flows/botSlayer/hunt (page / character / flow state)
+setTimeout(async () => {
+  const [pg, chr, stId] = decodeURIComponent(location.hash.slice(1)).split('/');
+  if (!pg || !document.querySelector('#side .nav[data-page="' + pg.replace(/[^a-z]/gi, '') + '"]')) return;
+  try {
+    if (chr && chr !== cur) await pickChar(chr);
+    showPage(pg);
+    if (stId) setTimeout(() => { if (curFlow) { flowSelSt = curFlow.states.findIndex(x => x.id === stId); drawFlow(); flowEdRender(); } }, 900);
+  } catch (e) {}
+}, 1200);
 </script>
 </body>
 </html>

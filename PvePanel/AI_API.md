@@ -126,3 +126,31 @@ geodata around any point (`.` walk, `,` seen only, `#` wall) — for route sanit
 
 `PvePanel\mcp\pve_mcp.py` wraps all of the above as MCP tools for an LLM agent — see
 `PvePanel\mcp\README.md`.
+
+## Building flows from bricks (for an AI)
+
+The bricks - every action (`do`) and condition (`on`), grouped (fight / place / people / chat / other),
+with argument syntax, a default and a description - live in `flow_catalog.json`
+(`GET /api/flow/catalog`). The Flows page and the MCP tools read the same file.
+
+| MCP tool | what |
+|---|---|
+| `pve_flow_catalog` | the bricks and the chat events |
+| `pve_flow_list` | saved flows and who runs them |
+| `pve_flow_get {name}` | a flow as JSON: `{start, talk[], states[{id, desc, do[], on[{when, to}]}]}` |
+| `pve_flow_put {name, flow}` | create / replace; checked against the catalog, errors come back, nothing is written when wrong |
+| `pve_flow_reset {char}` | the flow starts over (ctl `reset`): waits in town, the watch, a remembered player kill are dropped |
+
+A new brick: teach the engine (`pve.txt`: `FlowEnter` for an action, `FlowCondOk` for a condition), then add
+it to `flow_catalog.json` - the editor, the guide and the validation pick it up.
+
+## The brain: an AI answers people
+
+`mcp\pve_brain.py` (the panel runs it) answers private messages and lines said nearby for the characters
+whose flow has `talk=` lines (Flows page, "AI talks to people"). It knows the situation (where he farms,
+the session, who stands near and for how long), sends the line through `/api/chat/reply` - the bot first
+finishes the mobs on it, then stands and types - and tells the bot what the line was: ctl
+`event <ask_time|accuse|check|claim|hostile|other> <nick>`. Flow conditions: `event <name>`,
+`watched <dist> <time>`, `pk`. The model: an API key in `cfg\brain.json` (or `ANTHROPIC_API_KEY`), else the
+Claude Code login, else canned lines. Dry run: `python mcp\pve_brain.py --test <char> "line | next line" [nick]`.
+A flow's state survives a script restart (`cfg\<char>.flowst`).

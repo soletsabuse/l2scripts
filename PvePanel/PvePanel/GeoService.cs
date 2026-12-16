@@ -62,6 +62,7 @@ namespace PvePanel
             ScanRoutes();
             try { ScoutService.Tick(); } catch (Exception e) { Log("scout: " + e.Message); }
             try { ChatService.Tick(); } catch (Exception e) { Log("chat: " + e.Message); }
+            try { BrainService.Tick(); } catch (Exception e) { Log("brain: " + e.Message); }
             string[] reqs;
             try { reqs = Directory.GetFiles(Paths.CfgDir, "geo_*.req"); }
             catch (IOException) { return; }
