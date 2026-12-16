@@ -434,6 +434,10 @@
             <div class="empty" id="roomsEmpty" hidden>The map has no rooms yet — draw them in the editor (tool Room) and Save; the bot reports them here live</div>
             <div class="row" style="margin-top:10px"><button id="roomsPackBtn" class="ghost">Gathering settings (AoE packs) ▸</button><span class="hint">PACK / AUTO rooms gather with them</span></div>
           </div>
+          <div class="card" id="fcHuman" style="order:3">
+            <h3>Human in <span id="hOffMode">this mode</span> <span class="sub">the human touches belong to the farm mode, not to the whole character; unticked = off IN THIS MODE (Settings &gt; Human stays the master switch)</span></h3>
+            <div class="row" id="hOffBox" style="flex-wrap:wrap; gap:10px 18px"></div>
+          </div>
         </div>
       </div>
     </section>
@@ -731,6 +735,7 @@ async function apiJson(u) { return (await apiGet(u)).json(); }
 const DEF = { run: '0', run_id: '', grid: '', grid_ver: '', spam_ms: 100, target_range: 900, see_first: 1, map_hunt: 1, aggro_range: 900, height: 400, radius: 900,
   pick: 'hp', onus_first: 1, switch: 1, skip_champ: 1, champ_hp: 100000, roam: 1, roam_wait: '3000 5000', auto_attack: 1,
   rebuff_id: 0, rebuff_left: 600, rebuff_hold: 30, player_alert: 0, champ_alert: 1, pm_alert: 1, chat_alert: 1500, party_log: 1, pvp: 0, pvp_delay: '700 1500',
+  h_off_solo: '', h_off_pack: '', h_off_rooms: '',
   profile: '', weapon: 0, death: 'wait', debug: 0,
   human: 1, h_clicks: 1, h_piece: '350 800', h_side: 15, h_stop: '120 300', h_closer: '100 120', h_press: '0 120', h_pick: '400 1200', h_spawn: '2000 5000',
   afk: 1, afk_sit: 1, afk_every: '40 80', afk_for: '3 10',
@@ -1344,7 +1349,36 @@ function renderFarmType() {
     const i = $(eid); if (document.activeElement !== i) i.value = num(cfg[k], DEF[k]);
     i.onchange = () => { cfg[k] = Math.max(lo, Math.min(hi, num(i.value, DEF[k]))); i.value = cfg[k]; scheduleSave(); };
   }
+  renderHumanOff(mode);
   renderRoomsLive();
+}
+// per-MODE human toggles: unticked features land in h_off_<mode> and the engine skips them there
+const H_OFF = [['after', 'a look at the kill', 'after a kill he stands a moment admiring the corpse (h_after) - in an AoE pack this held every next cast'],
+  ['spawn', 'ignore fresh spawns', 'a freshly spawned mob is not touched for a moment (h_spawn)'],
+  ['pick', 'slow pickup', 'the loot is picked with human pauses (h_pick)'],
+  ['stop', 'stop distance', 'melee stops short / ranged walks in closer like a hand player (h_stop, h_closer)'],
+  ['press', 'key-press gaps', 'random gaps between the presses (h_press)'],
+  ['aim', 'aiming delay', 'a beat between the target and the first skill'],
+  ['run', 'run delay', 'a beat before running at the next mob']];
+function renderHumanOff(mode) {
+  $('fcHuman').hidden = !num(cfg.human, 1);
+  $('hOffMode').textContent = mode === 'pack' ? 'AoE packs' : mode === 'rooms' ? 'rooms' : 'solo';
+  const key = 'h_off_' + mode, box = $('hOffBox');
+  const off = new Set(String(cfg[key] || '').toLowerCase().split(/[\s,]+/).filter(Boolean));
+  if (box.dataset.sig === mode + '|' + [...off].sort().join(',')) return;
+  box.dataset.sig = mode + '|' + [...off].sort().join(',');
+  box.textContent = '';
+  for (const [f, label, hint] of H_OFF) {
+    const inp = el('input', { type: 'checkbox' });
+    inp.checked = !off.has(f);
+    inp.onchange = () => {
+      const o = new Set(String(cfg[key] || '').toLowerCase().split(/[\s,]+/).filter(Boolean));
+      if (inp.checked) o.delete(f); else o.add(f);
+      cfg[key] = [...o].join(' ');
+      scheduleSave(); renderFarmType();
+    };
+    box.append(el('label', { class: 'ck', title: hint }, inp, ' ' + label));
+  }
 }
 // the live rooms off the bot (name, free mobs, ▶ = the current one)
 function renderRoomsLive() {
