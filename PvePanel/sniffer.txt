@@ -55,9 +55,23 @@ end;
 // the NPC next to us (the one whose dialog the click most likely came from)
 procedure BpNearNpc(var ID: integer; var Nm: string);
 var i, NX, NY, NZ, D, Best: integer;
+  Tg: TL2Live;
 begin
   ID := 0;
   Nm := '';
+  // the NPC in the TARGET first: a dialog is opened by targeting its NPC, and the nearest one
+  // is often somebody else standing closer (it named the wrong teleporter)
+  Tg := User.Target;
+  if Tg <> nil then
+    for i := 0 to NpcList.Count - 1 do begin
+      if i >= NpcList.Count then break;
+      if NpcList(i) = nil then continue;
+      if NpcList(i).OID = Tg.OID then begin
+        ID := NpcList(i).ID;
+        Nm := Copy(NpcList(i).Name, 1, 60);
+        exit;
+      end;
+    end;
   Best := 601;
   for i := 0 to NpcList.Count - 1 do begin
     if i >= NpcList.Count then break;

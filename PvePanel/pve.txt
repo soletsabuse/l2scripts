@@ -2635,7 +2635,13 @@ var L: TStringList;
 begin
   if not FileExists(Script.Path + 'cfg\ways.pve') then exit;
   L := TStringList.Create;
-  if ReadText(Script.Path + 'cfg\ways.pve', L) then begin
+  // the panel may be saving ways.pve this very moment (the way editor open): a failed read
+  // lost the whole way until the next window - "hop 3/1" in the log. One more try
+  if not ReadText(Script.Path + 'cfg\ways.pve', L) then begin
+    Delay(150);
+    if not ReadText(Script.Path + 'cfg\ways.pve', L) then L.Clear;
+  end;
+  if L.Count > 0 then begin
     InBlock := false;
     for i := 0 to L.Count - 1 do begin
       S := Trim(L[i]);
@@ -2655,7 +2661,12 @@ begin
         end
         else if (K = 'hop') and (not MapOwnHops) then begin
           if MapHopN < 0 then MapHopN := 0;
-          if MapHopN < MAX_HOPS then begin
+          // a hop with no NPC and no point is the NEXT CLICK of the dialog the hop before it
+          // opened (the list first, then the place): it joins that hop's chain
+          if (MapHopN > 0) and (FInt(V, 0, '|', 0) = 0) and (Trim(Fld(V, 1, '|')) = '') and (Trim(Fld(V, 2, '|')) <> '') and
+             (MapHopBp[MapHopN - 1] <> '') then
+            MapHopBp[MapHopN - 1] := MapHopBp[MapHopN - 1] + ' >> ' + Trim(Fld(V, 2, '|'))
+          else if MapHopN < MAX_HOPS then begin
             MapHopNpc[MapHopN] := FInt(V, 0, '|', 0);
             MapHopX[MapHopN] := FInt(Trim(Fld(V, 1, '|')), 0, ' ', 0);
             MapHopY[MapHopN] := FInt(Trim(Fld(V, 1, '|')), 1, ' ', 0);
@@ -2704,8 +2715,11 @@ begin
       end
       else if Copy(S, 1, 6) = 'K hop ' then begin
         if MapHopN < 0 then MapHopN := 0;
-        if MapHopN < MAX_HOPS then begin
-          R := Trim(Copy(S, 7, Length(S)));
+        R := Trim(Copy(S, 7, Length(S)));
+        if (MapHopN > 0) and (FInt(R, 0, '|', 0) = 0) and (Trim(Fld(R, 1, '|')) = '') and (Trim(Fld(R, 2, '|')) <> '') and
+           (MapHopBp[MapHopN - 1] <> '') then
+          MapHopBp[MapHopN - 1] := MapHopBp[MapHopN - 1] + ' >> ' + Trim(Fld(R, 2, '|'))
+        else if MapHopN < MAX_HOPS then begin
           MapHopNpc[MapHopN] := FInt(R, 0, '|', 0);
           MapHopX[MapHopN] := FInt(Trim(Fld(R, 1, '|')), 0, ' ', 0);
           MapHopY[MapHopN] := FInt(Trim(Fld(R, 1, '|')), 1, ' ', 0);
@@ -5093,8 +5107,12 @@ begin
         PDelay(RandIn(400, 800));
       end else begin
         PDelay(RandIn(500, 900));
-        Engine.DlgSel(0);              // as the old scripts: the dialog's first page
-        PDelay(RandIn(600, 1100));
+        // a chain walks the dialog itself, step by step: pressing the dialog's first link on
+        // top of it lands on some OTHER page and the chain's own clicks stop being that page's
+        if Pos('>>', Bp) = 0 then begin
+          Engine.DlgSel(0);            // as the old scripts: the dialog's first page
+          PDelay(RandIn(600, 1100));
+        end;
       end;
     end;
     // a dialog of several clicks ("teleport_request >> teleport_..._1": the list first, then the
@@ -5111,13 +5129,20 @@ begin
       end;
       if One = '' then continue;
       Engine.BypassToServer(One);
-      if Rest <> '' then PDelay(RandIn(900, 1500));
+      if Rest <> '' then PDelay(RandIn(1200, 1900));
     end;
     PDelay(700);
     Engine.ConfirmDialog(true);
     // the landing is watched, not slept through: on at once when the jump shows (up to 6 s)
+    // a "teleport for N adena?" question may come later than the first answer above: it is
+    // answered again every second while we wait for the jump
     T := GetTickCount;
-    while (GetTickCount - T < 6000) and KeepOn() and (Dist2D(FX, FY) <= 600) do PDelay(250);
+    i := 0;
+    while (GetTickCount - T < 6000) and KeepOn() and (Dist2D(FX, FY) <= 600) do begin
+      PDelay(250);
+      Inc(i);
+      if i mod 4 = 0 then Engine.ConfirmDialog(true);
+    end;
     if Dist2D(FX, FY) > 600 then begin
       Say('[Return]', Lb + ': teleported', 128);
       result := true;
