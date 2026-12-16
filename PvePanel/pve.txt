@@ -151,6 +151,7 @@ const
   OFF_MAP_MS        = 20000;     // standing off the map this long with no target -> paused (died and went to town...)
   PATH_REACHED      = 150;
   ROUTE_WAIT_MS     = 6000;      // the panel's route answer is waited this long (50-200 ms; a long climb through a cave ~1 s)
+  BLIND_CLOSE       = 250;       // the map cannot judge the sight: cast from this close, the route takes us there
   ROUTE_REACH       = 130;       // this close to a route point -> the next one (no stop at every point)
   ROUTE_Z           = 120;       // ... and on its floor: the height may differ this much + the distance left
   FLOOR_Z           = 250;       // standing this far above / below a floor = another floor
@@ -291,7 +292,11 @@ var
   ArZ: array[0..23] of integer;            // K area_z <k> <z>: the floor of an area (0 = any) - a tower has many
   CfRouteSvc: boolean;                     // route_svc: long legs by the panel's route (floors included)
   RtX, RtY, RtZ: array[0..399] of integer; // the route the panel gave: points to click one after another
-  RtN, RtSeqN: integer;
+  RtN, RtSeqN, RtGen: integer;             // RtGen: +1 per question (an older answer in RtX is overwritten)
+  ApBlindOID: integer;                     // the map is no judge of this target (a slope, another level, off the zone)
+  ApRtOID, ApRtN, ApRtI: integer;          // the panel's route TO THE MOB we cannot nuke from here
+  ApRtAt: cardinal;
+  ApX, ApY, ApZ: array[0..59] of integer;
   RtReached: boolean;                      // the route ends AT the goal (false: as near as the geodata lets)
   FloorAt: cardinal;                       // the next try to walk to the area's floor
   CurRoom, LastRoom: integer;              // -1 = none
@@ -3946,6 +3951,12 @@ begin
   end;
   if not MapOk then exit;
   if not TgtPos(OID, X, Y, Z) then exit;
+  // the flat window knows nothing of a slope or another level: there it would say "no sight"
+  // for ever and no skill would go. Blind = the cast is tried from close by instead
+  if ApBlindOID = OID then begin
+    result := TgtDist(OID) <= BLIND_CLOSE + 60;
+    exit;
+  end;
   UX := User.X;
   UY := User.Y;
   result := NavSee(UX, UY, X, Y);
@@ -4178,6 +4189,55 @@ begin
   end;
 end;
 
+// ---- the panel's route, the asking half (the walking half - RouteRun - sits with the way back) ----
+// asks for the way from where we stand and waits for the answer. True = RtX/RtY/RtZ[0..RtN-1]
+// hold it (RtN = 0: nothing to walk - we stand as near as it gets)
+function RouteAskW(X, Y, Z: integer; WaitMs: cardinal): boolean;
+var L: TStringList;
+  Seq, S: string;
+  T: cardinal;
+  i, n: integer;
+begin
+  result := false;
+  RtN := 0;
+  RtReached := false;
+  Inc(RtSeqN);
+  Inc(RtGen);                                // whoever walks an older answer sees it is gone
+  Seq := IntToStr(GetTickCount) + '_' + IntToStr(RtSeqN);
+  L := TStringList.Create;
+  L.Add(Seq + '|' + Tag + '|' + IntToStr(User.X) + '|' + IntToStr(User.Y) + '|' + IntToStr(User.Z) + '|' +
+    IntToStr(X) + '|' + IntToStr(Y) + '|' + IntToStr(Z) + '|' + IntToStr(EffSlope()));
+  WriteText(Script.Path + 'cfg\route_' + Tag + '.req', L);
+  T := GetTickCount;
+  while (GetTickCount - T < WaitMs) and KeepOn() do begin
+    Delay(60);
+    L.Clear;
+    if not ReadText(Script.Path + 'cfg\route_' + Tag + '.rte', L) then continue;
+    if L.Count < 1 then continue;
+    S := L[0];
+    if Fld(S, 0, '|') <> Seq then continue;       // the answer to an older question
+    if Fld(S, 1, '|') <> '1' then break;          // the panel found no way at all
+    n := FInt(S, 2, '|', 0);
+    if n > 400 then n := 400;
+    if L.Count < n + 1 then continue;
+    RtReached := Fld(S, 3, '|') = '1';
+    for i := 0 to n - 1 do begin
+      RtX[i] := FInt(L[i + 1], 0, ' ', 0);
+      RtY[i] := FInt(L[i + 1], 1, ' ', 0);
+      RtZ[i] := FInt(L[i + 1], 2, ' ', 0);
+    end;
+    RtN := n;
+    result := true;
+    break;
+  end;
+  L.Free;
+end;
+
+function RouteAsk(X, Y, Z: integer): boolean;
+begin
+  result := RouteAskW(X, Y, Z, ROUTE_WAIT_MS);
+end;
+
 // ===================== runs: to the target, roam =====================
 
 // closer to the target: within Range and in sight - the map's spot to cast from when a wall is between
@@ -4203,6 +4263,41 @@ begin
   end;
   R := Range - 50;
   if R < 80 then R := 80;
+  // the map cannot take us to it: we travel off the zone, it stands on another level (a slope,
+  // a ledge), or the approach by the map has not moved us at all. The panel's route to the MOB
+  // itself then, point by point, until we stand close - and the cast is tried from there
+  if EffGeo() and CfRouteSvc and (MapGeoOut or MapGeoFar or (ApBlindOID = OID) or (Abs(Z - User.Z) > 150) or
+     ((GetTickCount - ApprStart > 2000) and (GetTickCount > RunAt + 1500) and (NavStillMs() > 1500))) then begin
+    if ApBlindOID <> OID then begin
+      ApBlindOID := OID;
+      ApprStart := GetTickCount;
+      ApprLimit := 45000;                     // a climb round a rock takes longer than a straight run
+      ApRtOID := 0;
+      Dbg('[Target]', TgtName(OID) + ': the map cannot judge it (a slope / another level / off the zone) - by the route, close in');
+    end;
+    if R > BLIND_CLOSE then R := BLIND_CLOSE;
+    What := 'closer to ' + TgtName(OID) + ' by the route (' + IntToStr(TgtDist(OID)) + ' -> ' + IntToStr(R) + ')';
+    if TgtDist(OID) <= R then exit;           // close enough: the skill is tried (SeeTgt trusts the closeness)
+    if (ApRtOID <> OID) or (ApRtI >= ApRtN) or (GetTickCount - ApRtAt > 3000) then begin
+      ApRtOID := OID;
+      ApRtAt := GetTickCount;
+      ApRtN := 0;
+      ApRtI := 0;
+      if RouteAskW(X, Y, Z, 1200) then begin
+        ApRtN := RtN;
+        if ApRtN > 60 then ApRtN := 60;
+        for DD := 0 to ApRtN - 1 do begin
+          ApX[DD] := RtX[DD];
+          ApY[DD] := RtY[DD];
+          ApZ[DD] := RtZ[DD];
+        end;
+      end;
+    end;
+    if (ApRtI < ApRtN) and (User.DistTo(ApX[ApRtI], ApY[ApRtI], ApZ[ApRtI]) <= 110) then Inc(ApRtI);
+    if ApRtI < ApRtN then NavStepPlain(ApX[ApRtI], ApY[ApRtI], ApZ[ApRtI])
+    else NavStepPlain(X, Y, Z);                // no route / its end: straight at it, the server paths the last bit
+    exit;
+  end;
   GX := X;
   GY := Y;
   if MapOk then begin
@@ -5208,54 +5303,12 @@ begin
   result := (Dist2D(X, Y) <= Reach) and ((Z = 0) or (Abs(User.Z - Z) <= FLOOR_Z));
 end;
 
-// asks for the way from where we stand and waits for the answer. True = RtX/RtY/RtZ[0..RtN-1]
-// hold it (RtN = 0: nothing to walk - we stand as near as it gets)
-function RouteAsk(X, Y, Z: integer): boolean;
-var L: TStringList;
-  Seq, S: string;
-  T: cardinal;
-  i, n: integer;
-begin
-  result := false;
-  RtN := 0;
-  RtReached := false;
-  Inc(RtSeqN);
-  Seq := IntToStr(GetTickCount) + '_' + IntToStr(RtSeqN);
-  L := TStringList.Create;
-  L.Add(Seq + '|' + Tag + '|' + IntToStr(User.X) + '|' + IntToStr(User.Y) + '|' + IntToStr(User.Z) + '|' +
-    IntToStr(X) + '|' + IntToStr(Y) + '|' + IntToStr(Z) + '|' + IntToStr(EffSlope()));
-  WriteText(Script.Path + 'cfg\route_' + Tag + '.req', L);
-  T := GetTickCount;
-  while (GetTickCount - T < ROUTE_WAIT_MS) and KeepOn() do begin
-    Delay(60);
-    L.Clear;
-    if not ReadText(Script.Path + 'cfg\route_' + Tag + '.rte', L) then continue;
-    if L.Count < 1 then continue;
-    S := L[0];
-    if Fld(S, 0, '|') <> Seq then continue;       // the answer to an older question
-    if Fld(S, 1, '|') <> '1' then break;          // the panel found no way at all
-    n := FInt(S, 2, '|', 0);
-    if n > 400 then n := 400;
-    if L.Count < n + 1 then continue;
-    RtReached := Fld(S, 3, '|') = '1';
-    for i := 0 to n - 1 do begin
-      RtX[i] := FInt(L[i + 1], 0, ' ', 0);
-      RtY[i] := FInt(L[i + 1], 1, ' ', 0);
-      RtZ[i] := FInt(L[i + 1], 2, ' ', 0);
-    end;
-    RtN := n;
-    result := true;
-    break;
-  end;
-  L.Free;
-end;
-
 // the long way by the panel's route: its points clicked one after another, no graph and no window
 // needed - the panel checked every leg on the geodata. Mobs hitting us are fought; a stall asks
 // for a fresh route from where we stand. True = at X Y (on its floor). False = no answer / no
 // headway: the caller's own run (the window legs) takes over
 function RouteRun(X, Y, Z, Reach: integer; Why: string): boolean;
-var i, Asks, Stalls, D, PX, PY, PZ, LastAskD: integer;
+var i, Asks, Stalls, D, PX, PY, PZ, LastAskD, Gen: integer;
   T: cardinal;
   Whole: boolean;
 begin
@@ -5291,6 +5344,7 @@ begin
     if Asks = 1 then Say('[Route]', Why + ': ' + IntToStr(RtN) + ' points from the panel, ' + IntToStr(D) + ' to go', 0);
     LastAskD := D;
     Whole := false;
+    Gen := RtGen;
     NavStepReset();
     i := 0;
     while (i < RtN) and KeepOn() do begin
@@ -5311,6 +5365,7 @@ begin
           NavStepReset();
           NavMoveReset();
           T := GetTickCount;
+          if RtGen <> Gen then break;            // the fight asked its own way to a mob: ours is gone
           continue;
         end;
         if (NavStillMs() > 3500) or (GetTickCount - T > 25000) then break;
@@ -5319,6 +5374,7 @@ begin
         Delay(LoopMs());
       end;
       if not KeepOn() then exit;
+      if RtGen <> Gen then break;                // a fresh route from where the fight left us
       D := Dist2D(PX, PY);
       if not ((D <= ROUTE_REACH) and (Abs(User.Z - PZ) <= ROUTE_Z + D)) then begin
         Inc(Stalls);                           // stalled on this point: a fresh route from here
@@ -5328,7 +5384,7 @@ begin
       Stalls := 0;
       Inc(i);
     end;
-    if i >= RtN then Whole := not RtReached;
+    if (RtGen = Gen) and (i >= RtN) then Whole := not RtReached;
     if Stalls >= 4 then begin
       Say('[Route]', Why + ': no headway on the panel route - the old way', 128);
       exit;
