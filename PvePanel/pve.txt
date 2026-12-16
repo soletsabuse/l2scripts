@@ -432,6 +432,7 @@ var
   FriendsAt: cardinal;
   PmCount: integer;                         // incoming PMs seen this run (the flow condition "pm")
   CfPartyLog: boolean;                      // party_log: the flow narrates itself into a fake party chat (our window only)
+  LastEncCheck: cardinal;                   // the encounter book timer
   GcLastTxt: string;                        // the party log: the same line twice in a row within 3 s stays quiet
   GcLastAt: cardinal;
   ChSeenTxt: array[0..11] of string;        // PM repeat ring: announces repeat on a timer, people do not
@@ -453,6 +454,17 @@ var
   FlowNoPlSince, FlowClearSince: cardinal;  // the noplayers / cleared timers
   FlowFreeSince: cardinal;                  // the "free" (spot unclaimed) timer
   FlowLastWhy: string;                      // the last transition, for the panel's schema
+  FlowTrA, FlowTrB: array[0..63] of integer; // the transition numbers DRAWN on entering the state ("time 60-120" rolls once)
+  FlowWantArea, FlowWantSpot: string;       // do=area/spot asked before the map was loaded: LoadMap retries it
+  FlowPresetName: string;                   // the fight preset the flow applied (preset <name> / loc preset=)
+  // ---- context for the AI: who was around, what they wrote (the state json carries it) ----
+  EncName: array[0..15] of string;          // players seen near us: a rolling encounter book
+  EncFirst, EncLast: array[0..15] of cardinal;
+  EncDist: array[0..15] of integer;         // the closest they came
+  EncN: integer;
+  PmFrom, PmText: array[0..4] of string;    // the last PMs (the AI reads them and answers via ctl tell)
+  PmAt: array[0..4] of cardinal;
+  PmLogN: integer;
   // the state's overrides ("as the settings" when unset) - the do= lines fill them on enter
   FlowFarm: string;
   FlowPause: boolean;
@@ -645,6 +657,46 @@ function RandIn(A, B: integer): integer;
 begin
   result := A;
   if B > A then result := A + Random(B - A + 1);
+end;
+
+// ---- the flow's numbers: '90' | '90s' | '5m' (minutes) | '60-120' / '1m-3m' (a random draw) ----
+function FlowNum1(T: string; Def: integer): integer;
+var n, M: integer;
+begin
+  result := Def;
+  T := Trim(LowerCase(T));
+  if T = '' then exit;
+  M := 1;
+  if Copy(T, Length(T), 1) = 's' then T := Copy(T, 1, Length(T) - 1)
+  else if Copy(T, Length(T), 1) = 'm' then begin
+    M := 60;
+    T := Copy(T, 1, Length(T) - 1);
+  end;
+  n := StrToIntDef(Trim(T), -1000000);
+  if n = -1000000 then exit;
+  result := n * M;
+end;
+
+// a range draws a FRESH random each call (the flow draws on entering a state)
+function FlowNum(S: string; Def: integer): integer;
+var p, A, B, t: integer;
+begin
+  S := Trim(S);
+  p := Pos('-', S);
+  if p > 1 then begin
+    A := FlowNum1(Copy(S, 1, p - 1), -1000000);
+    B := FlowNum1(Copy(S, p + 1, Length(S)), -1000000);
+    if (A <> -1000000) and (B <> -1000000) then begin
+      if B < A then begin
+        t := A;
+        A := B;
+        B := t;
+      end;
+      result := RandIn(A, B);
+      exit;
+    end;
+  end;
+  result := FlowNum1(S, Def);
 end;
 
 procedure DsSet(k, A, B: integer);
@@ -974,13 +1026,6 @@ begin
   CfPmAlert := true;
   CfChatAlert := 1500;
   CfPartyLog := true;
-  GcLastTxt := '';
-  GcLastAt := 0;
-  ChSeenIdx := 0;
-  for i := 0 to 11 do begin
-    ChSeenTxt[i] := '';
-    ChSeenAt[i] := 0;
-  end;
   EvPmCount := -1;
   EvChatCount := -1;
   EvChatReady := false;
@@ -1950,6 +1995,82 @@ begin
   for i := 0 to Length(Cur) - 1 do SeenChamps[i] := Cur[i];
 end;
 
+// the encounter book for the AI: who came within 3000, when, how close, for how long. The state
+// json shows it ("encounters") so a controller can act like a person who REMEMBERS the neighbours
+procedure EncTick();
+var i, j, k, OID, PX, PY, PZ, Dist: integer;
+  Nm: string;
+  Found: boolean;
+begin
+  if GetTickCount - LastEncCheck < 2000 then exit;
+  LastEncCheck := GetTickCount;
+  if CharList.Count > 80 then exit;          // a town crowd is scenery, not an encounter
+  for i := 0 to CharList.Count - 1 do begin
+    if i >= CharList.Count then break;
+    if CharList(i) = nil then continue;
+    OID := CharList(i).OID;
+    if OID = User.OID then continue;
+    if CharList(i).IsMember then continue;
+    PX := CharList(i).X;
+    PY := CharList(i).Y;
+    PZ := CharList(i).Z;
+    Dist := Round(User.DistTo(PX, PY, PZ));
+    if Dist > 3000 then continue;
+    Nm := Copy(CharList(i).Name, 1, 40);
+    if Nm = '' then continue;
+    Found := false;
+    for j := 0 to EncN - 1 do
+      if EncName[j] = Nm then begin
+        EncLast[j] := GetTickCount;
+        if Dist < EncDist[j] then EncDist[j] := Dist;
+        Found := true;
+        break;
+      end;
+    if not Found then begin
+      if EncN < 16 then begin
+        j := EncN;
+        Inc(EncN);
+      end else begin
+        j := 0;                              // full: the longest-gone neighbour gives up his seat
+        for k := 1 to 15 do
+          if EncLast[k] < EncLast[j] then j := k;
+      end;
+      EncName[j] := Nm;
+      EncFirst[j] := GetTickCount;
+      EncLast[j] := GetTickCount;
+      EncDist[j] := Dist;
+    end;
+  end;
+end;
+
+function EncJson(): string;
+var i: integer;
+begin
+  result := '';
+  for i := 0 to EncN - 1 do begin
+    if result <> '' then result := result + ',';
+    result := result + '{"name": ' + JStr(EncName[i]) + ', "ago_s": ' + IntToStr((GetTickCount - EncLast[i]) div 1000) +
+      ', "around_s": ' + IntToStr((EncLast[i] - EncFirst[i]) div 1000) + ', "closest": ' + IntToStr(EncDist[i]) + '}';
+  end;
+  result := '[' + result + ']';
+end;
+
+// the last PMs, oldest first (the AI reads them and answers with ctl "tell <nick> <text>")
+function PmsJson(): string;
+var i, j, i0: integer;
+begin
+  result := '';
+  i0 := PmLogN - 5;
+  if i0 < 0 then i0 := 0;
+  for i := i0 to PmLogN - 1 do begin
+    j := i mod 5;
+    if result <> '' then result := result + ',';
+    result := result + '{"from": ' + JStr(PmFrom[j]) + ', "text": ' + JStr(PmText[j]) +
+      ', "ago_s": ' + IntToStr((GetTickCount - PmAt[j]) div 1000) + '}';
+  end;
+  result := '[' + result + ']';
+end;
+
 // a player (not in the no-alert list) came this close: once per player while he stays
 procedure PlayerTick();
 var i, j, n, OID, PX, PY, PZ, Dist: integer;
@@ -2086,6 +2207,10 @@ begin
         if IsNoAlert(Snd) then continue;           // a friend / the muted list
         if ChatLooksFake(Snd, Txt) then continue;  // an announce in purple clothes: no alert, no flow "pm"
         Inc(PmCount);
+        PmFrom[PmLogN mod 5] := Snd;               // the AI's inbox (the state json "pms")
+        PmText[PmLogN mod 5] := Txt;
+        PmAt[PmLogN mod 5] := GetTickCount;
+        Inc(PmLogN);
         Alert('[PM]', Snd + ': ' + Txt, PM_SOUND);
       end;
     end;
@@ -2365,6 +2490,9 @@ begin
   // never put the line into History(mtPrivate) and the alert layer has nothing to see
   L.Add(' "chat": {"pm_seen": ' + IntToStr(PmCount) + ', "hist_pm": ' + IntToStr(History.Count(mtPrivate)) +
     ', "hist_all": ' + IntToStr(History.Count(mtAll)) + '},');
+  // the AI's context: who was around lately, and the last PMs (answer with ctl "tell <nick> <text>")
+  L.Add(' "encounters": ' + EncJson() + ',');
+  L.Add(' "pms": ' + PmsJson() + ',');
   L.Add(' "log": ' + LogJson());
   L.Add('}');
   if (not WriteText(StatePath, L)) and (not StateTold) then begin
@@ -2600,6 +2728,7 @@ begin
   OldGeo := EffGeo();
   OldSlope := EffSlope();
   LoadCfg(L);
+  FlowPresetName := '';                      // the character's own file is the profile again
   L.Free;
   CfgReadAt := FormatDateTime('hh:nn:ss', Now);
   if (CfGrid <> OldGrid) or (CfGridVer <> OldVer) or (not MapTried) then begin
@@ -2672,6 +2801,46 @@ begin
 end;
 
 // ===================== the map =====================
+
+// do=area <k>|next|<a-b>: the polygon becomes the state's ground; false = no such area (yet)
+function FlowSetArea(A: string): boolean;
+var Sp: integer;
+begin
+  result := false;
+  A := LowerCase(Trim(A));
+  Sp := -1;
+  if A = 'next' then begin
+    if ArN > 0 then Sp := (ArIdx + 1) mod ArN;
+  end else Sp := FlowNum(A, -1);
+  if (Sp < 0) or (Sp >= ArN) then exit;
+  FlowArea := Sp;
+  ArIdx := Sp;
+  FlowAncX := ArAX[Sp];
+  FlowAncY := ArAY[Sp];
+  RoamOn := false;                           // the roam re-aims into the new area
+  Say('[Flow]', 'area ' + IntToStr(Sp) + ' of 0..' + IntToStr(ArN - 1), 0);
+  result := true;
+end;
+
+// do=spot <k>|next|<a-b>: the map's farm star becomes the state's anchor
+function FlowSetSpot(A: string): boolean;
+var Sp: integer;
+begin
+  result := false;
+  A := LowerCase(Trim(A));
+  Sp := -1;
+  if A = 'next' then begin
+    if SpotN > 0 then Sp := (SpotIdx + 1) mod SpotN;
+  end else Sp := FlowNum(A, -1);
+  if (Sp < 0) or (Sp >= SpotN) then exit;
+  FlowSpot := Sp;
+  SpotIdx := Sp;
+  FlowAncX := SpotX[Sp];
+  FlowAncY := SpotY[Sp];
+  RoamOn := false;                           // the roam re-aims at the new spot
+  Say('[Flow]', 'spot ' + IntToStr(Sp) + ' of 0..' + IntToStr(SpotN - 1), 0);
+  result := true;
+end;
 
 procedure LoadMap();
 var L: TStringList;
@@ -2835,6 +3004,9 @@ begin
     HaveRet := true;
   end;
   if MapOk then begin
+    // the flow asked for an area / a spot before this map was here: hand it over now
+    if (FlowCur >= 0) and (FlowWantArea <> '') and FlowSetArea(FlowWantArea) then FlowWantArea := '';
+    if (FlowCur >= 0) and (FlowWantSpot <> '') and FlowSetSpot(FlowWantSpot) then FlowWantSpot := '';
     if EffGeo() then begin
       MapMsg := 'geo window round ' + IntToStr(GeoCX) + ' ' + IntToStr(GeoCY) + ' (follows the character)';
       if CfGrid <> '' then MapMsg := MapMsg + ' inside ' + CfGrid + ': ' + IntToStr(SpotN) + ' spots, ' + IntToStr(RmN) + ' rooms';
@@ -2989,6 +3161,7 @@ begin
   // any moment - a caught race skips ONE tick instead of killing the whole script
   try
     ChatTick();                      // PM / white chat alerts: on pause and in blocking runs too
+    EncTick();                       // the encounter book (who is around) for the AI's context
   except
     Inc(SoftErr);
   end;
@@ -5800,10 +5973,55 @@ end;
 // do=loc <name>: the LOCATION switches - the map, geo and way come from cfg\loc-<name>.pve (only
 // its location keys; the fight stays as it is). The far-from-map machinery then drives him there
 // by the new map's own way. The switch survives the states (another "loc" switches again)
+// a FIGHT preset from the flow: cfg\preset-<name>.pve lies over the character's own file (the
+// character's lines minus every key the preset carries, preset rules replace the rules) and the
+// merged whole runs through LoadCfg - skills, rules, mobs, the lot. In memory only: the panel
+// re-saving the character's file brings his own profile back (LoadCfg of it clears FlowPresetName)
+procedure FlowApplyPreset(Name: string);
+var A, B, M: TStringList;
+  i, p: integer;
+  S, K, Keys: string;
+begin
+  if Name = '' then exit;
+  if LowerCase(Name) = LowerCase(FlowPresetName) then exit;
+  B := TStringList.Create;
+  if not ReadText(Script.Path + 'cfg\preset-' + Name + '.pve', B) then begin
+    B.Free;
+    Say('[Flow]', 'preset ' + Name + ': no cfg\preset-' + Name + '.pve', 128);
+    exit;
+  end;
+  Keys := ',';
+  for i := 0 to B.Count - 1 do begin
+    S := Trim(B[i]);
+    p := Pos('=', S);
+    if p > 1 then Keys := Keys + LowerCase(Trim(Copy(S, 1, p - 1))) + ',';
+  end;
+  A := TStringList.Create;
+  M := TStringList.Create;
+  if ReadText(CfgPath, A) then
+    for i := 0 to A.Count - 1 do begin
+      S := Trim(A[i]);
+      p := Pos('=', S);
+      K := '';
+      if p > 1 then K := LowerCase(Trim(Copy(S, 1, p - 1)));
+      if (K <> '') and (Pos(',' + K + ',', Keys) > 0) then continue;
+      M.Add(A[i]);
+    end;
+  for i := 0 to B.Count - 1 do M.Add(B[i]);
+  A.Free;
+  B.Free;
+  LoadCfg(M);
+  M.Free;
+  FlowPresetName := Name;
+  RebuffDraw();
+  if RunOn then ApplyProfile();
+  Say('[Flow]', 'fight preset "' + Name + '" is on (' + IntToStr(RuN) + ' rules)', 0);
+end;
+
 procedure FlowApplyLoc(Name: string);
 var L: TStringList;
   i, p: integer;
-  S, K, V, OldGrid: string;
+  S, K, V, OldGrid, Pre: string;
 begin
   if LowerCase(Name) = LowerCase(FlowLocName) then exit;
   L := TStringList.Create;
@@ -5813,6 +6031,7 @@ begin
     exit;
   end;
   OldGrid := CfGrid;
+  Pre := '';
   for i := 0 to L.Count - 1 do begin
     S := Trim(L[i]);
     if (S = '') or (Copy(S, 1, 1) = '#') then continue;
@@ -5825,6 +6044,7 @@ begin
     else if K = 'geo' then CfGeo := V = '1'
     else if K = 'geo_slope' then CfGeoSlope := Clamp(StrToIntDef(V, 40), 16, 64)
     else if K = 'roam' then CfRoam := V = '1'
+    else if K = 'preset' then Pre := V        // the location brings its own fight profile along
     else if K = 'radius' then CfRadius := Clamp(StrToIntDef(V, 900), 100, 20000);
   end;
   L.Free;
@@ -5837,6 +6057,7 @@ begin
   MapWanted := true;
   CurTarget := 0;
   RoamOn := false;
+  if Pre <> '' then FlowApplyPreset(Pre);
 end;
 
 // enter state k: fresh overrides, the do= lines run (say / alert fire once here)
@@ -5855,6 +6076,13 @@ begin
   FlowFreeSince := GetTickCount;
   FlowResetOv();
   if (k < 0) or (k >= FlowStN) then exit;
+  // the outgoing transitions draw their numbers NOW: "time 60-120" rolls fresh on every entry
+  // (s = seconds and the default, m = minutes)
+  for i := 0 to FlowTrN - 1 do
+    if FlowTrFrom[i] = k then begin
+      FlowTrA[i] := FlowNum(Fld(FlowTrCond[i], 1, ' '), 0);
+      FlowTrB[i] := FlowNum(Fld(FlowTrCond[i], 2, ' '), 0);
+    end;
   n := 0;
   while Trim(Fld(FlowStDo[k], n, '|')) <> '' do begin
     D := Trim(Fld(FlowStDo[k], n, '|'));
@@ -5865,45 +6093,33 @@ begin
       A := LowerCase(A);
       if (A = 'solo') or (A = 'pack') or (A = 'rooms') then FlowFarm := A;
     end
-    else if Verb = 'corner' then FlowCorner := StrToIntDef(A, 0)
+    else if Verb = 'corner' then FlowCorner := FlowNum(A, 0)
     else if Verb = 'pause' then FlowPause := true
-    else if Verb = 'roam' then FlowRoam := StrToIntDef(A, 1)
-    else if Verb = 'pull_size' then FlowPullSize := Clamp(StrToIntDef(A, 0), 0, 99)
-    else if Verb = 'radius' then FlowRadius := Clamp(StrToIntDef(A, 0), 0, 20000)
+    else if Verb = 'roam' then FlowRoam := FlowNum(A, 1)
+    else if Verb = 'pull_size' then FlowPullSize := Clamp(FlowNum(A, 0), 0, 99)
+    else if Verb = 'radius' then FlowRadius := Clamp(FlowNum(A, 0), 0, 20000)
     else if Verb = 'area' then begin
-      if LowerCase(A) = 'next' then begin      // the round of ALL the A polygons: a self-loop steps here
-        Sp := -1;
-        if ArN > 0 then Sp := (ArIdx + 1) mod ArN;
-      end else Sp := StrToIntDef(A, -1);
-      if (Sp >= 0) and (Sp < ArN) then begin
-        FlowArea := Sp;
-        ArIdx := Sp;
-        FlowAncX := ArAX[Sp];
-        FlowAncY := ArAY[Sp];
-        RoamOn := false;                       // the roam re-aims into the new area
-        Say('[Flow]', 'area ' + IntToStr(Sp) + ' of 0..' + IntToStr(ArN - 1), 0);   // the numbers the map draws (0-based)
-      end else Say('[Flow]', 'area ' + A + ': the map has no such farm area (A)', 128);
+      if FlowSetArea(A) then FlowWantArea := ''
+      else begin
+        FlowWantArea := A;                     // the map may still be loading: LoadMap hands it over then
+        if MapOk then Say('[Flow]', 'area ' + A + ': this map has no farm area (A) - draw one with F-area', 128)
+        else Say('[Flow]', 'area ' + A + ': waiting for the map', 0);
+      end;
     end
     else if Verb = 'spot' then begin
-      if LowerCase(A) = 'next' then begin      // the round of ALL the map's stars: a self-loop
-        Sp := -1;                              // transition re-enters the state and steps here
-        if SpotN > 0 then Sp := (SpotIdx + 1) mod SpotN;
-        if Sp < 0 then Sp := -1;
-      end else Sp := StrToIntDef(A, -1);
-      if (Sp >= 0) and (Sp < SpotN) then begin
-        FlowSpot := Sp;
-        SpotIdx := Sp;
-        FlowAncX := SpotX[Sp];
-        FlowAncY := SpotY[Sp];
-        RoamOn := false;                       // the roam re-aims at the new spot
-        Say('[Flow]', 'spot ' + IntToStr(Sp) + ' of 0..' + IntToStr(SpotN - 1), 0);   // the flow/ctl numbers (0-based)
-      end else Say('[Flow]', 'spot ' + A + ': the map has no such farm spot (F)', 128);
+      if FlowSetSpot(A) then FlowWantSpot := ''
+      else begin
+        FlowWantSpot := A;
+        if MapOk then Say('[Flow]', 'spot ' + A + ': this map has no farm spot (F)', 128)
+        else Say('[Flow]', 'spot ' + A + ': waiting for the map', 0);
+      end;
     end
     else if Verb = 'town' then begin
       FlowTownGo := true;                    // the trip fires once, right on the next farm tick
       FlowWentTown := true;                  // ... and the way back runs even with death=wait
     end
     else if Verb = 'loc' then FlowApplyLoc(A)
+    else if Verb = 'preset' then FlowApplyPreset(A)
     else if Verb = 'say' then Say('[Flow]', A, 0)
     else if Verb = 'alert' then Alert('[Flow]', A, 'msg.wav')
     else Say('[Flow]', 'unknown do "' + D + '" in state ' + FlowStId[k], 128);
@@ -6005,14 +6221,16 @@ begin
   end;
 end;
 
-function FlowCondOk(C: string): boolean;
-var W: string;
+// t = the transition index: its numbers were DRAWN on entering the state (random ranges hold still)
+function FlowCondOk(t: integer): boolean;
+var W, C: string;
   A, B: integer;
 begin
   result := false;
+  C := FlowTrCond[t];
   W := LowerCase(Trim(Fld(C, 0, ' ')));
-  A := FInt(C, 1, ' ', 0);
-  B := FInt(C, 2, ' ', 0);
+  A := FlowTrA[t];
+  B := FlowTrB[t];
   if W = 'always' then result := true
   else if W = 'time' then result := GetTickCount - FlowEnterAt >= cardinal(A) * 1000
   else if W = 'players' then result := StrangerNear(A)
@@ -6048,7 +6266,7 @@ end;
 // the pending outside command (the AI wrote cfg\<tag>.cmd; CtlTick parsed it): done here, in the
 // flow's thread of thought. goto <state> | spot <k> | say <text>
 procedure FlowCtl();
-var W, A: string;
+var W, A, Nick, Txt: string;
   k: integer;
 begin
   if CtlPend = '' then exit;
@@ -6083,6 +6301,25 @@ begin
     CtlOk := true;
     CtlMsg := 'said';
   end
+  // the AI answering a human: a REAL game message. Say2 (49) on this server: text, chat type, target
+  else if W = 'tell' then begin
+    Nick := Trim(Fld(A, 0, ' '));
+    Txt := Trim(Copy(A, Length(Nick) + 2, Length(A)));
+    if (Nick <> '') and (Txt <> '') then begin
+      Engine.SendToServer('49' + GcHexS(Txt) + GcHexD(2) + GcHexS(Nick));
+      Say('[Ctl]', 'tell ' + Nick + ': ' + Txt, 0);
+      CtlOk := true;
+      CtlMsg := 'told ' + Nick;
+    end else CtlMsg := 'tell <nick> <text>';
+  end
+  else if W = 'chat' then begin
+    if A <> '' then begin
+      Engine.SendToServer('49' + GcHexS(A) + GcHexD(0));
+      Say('[Ctl]', 'chat: ' + A, 0);
+      CtlOk := true;
+      CtlMsg := 'said in the white chat';
+    end else CtlMsg := 'chat <text>';
+  end
   else CtlMsg := 'unknown command "' + W + '"';
 end;
 
@@ -6103,7 +6340,7 @@ begin
     // a self-loop on a standing condition (a player near...) re-fired every 500 ms - the bot
     // machine-gunned "area next" without ever ARRIVING anywhere: a self-loop waits 8 s in the state
     if (FlowTrTo[k] = FlowCur) and (GetTickCount - FlowEnterAt < 8000) then continue;
-    if FlowCondOk(FlowTrCond[k]) then begin
+    if FlowCondOk(k) then begin
       FlowLastWhy := FlowTrCond[k] + ' -> ' + FlowStId[FlowTrTo[k]];
       Say('[Flow]', FlowStId[FlowCur] + ' -> ' + FlowStId[FlowTrTo[k]] + ' (' + FlowTrCond[k] + ')', 0);
       FlowEnter(FlowTrTo[k]);

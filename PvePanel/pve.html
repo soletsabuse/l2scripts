@@ -2073,22 +2073,23 @@ const FLOW_DO = {
   pause: { a: '', d: 'stand by: no farm (mobs hitting us are still fought, alerts stay on)' },
   area: { a: 'k | next', d: "farm INSIDE the map's farm-area polygon #k (the F-area tool, numbered on the map) - no radius needed; 'next' steps to the next area on every entry, a self-loop walks them all" },
   spot: { a: 'k | next', d: "farm round the map's F-spot #k (0-based); 'next' steps to the NEXT star each time the state is entered - a self-loop walks them all, however many are drawn" },
-  radius: { a: 'units', d: "targets only this close to the state's spot" },
-  pull_size: { a: 'n', d: 'gather this many mobs in this state' },
+  radius: { a: '900 | 800-1200', d: "targets only this close to the state's spot; a range draws a fresh random on every entry" },
+  pull_size: { a: '6 | 4-8', d: 'gather this many mobs in this state; a range draws a fresh random on every entry' },
   roam: { a: '0 | 1', d: 'walk the spots when idle (overrides the Map page)' },
   town: { a: '', d: 'the town trip on entering: teleport, the buffer, the supplies - the way back drives him home by the map\'s way; pair with "on=back"' },
-  loc: { a: 'name', d: 'switch the LOCATION: the map / geo / way come from loc-<name>.pve (the Presets page saves those); he travels there by the new map\'s way. Survives the states - switch back with another loc' },
+  loc: { a: 'name', d: 'switch the LOCATION: the map / geo / way (and a preset= fight profile, if the loc names one) come from loc-<name>.pve (the Presets page saves those); he travels there by the new map\'s way. Survives the states - switch back with another loc' },
+  preset: { a: 'name', d: 'put on the FIGHT preset preset-<name>.pve (skills, rules, mobs) - another farm, another fight; the character\'s own profile comes back when the panel re-saves him' },
   say: { a: 'text', d: 'a line into the log on entering the state' },
   alert: { a: 'text', d: 'an alert (sound + blink) on entering the state' },
 };
 const FLOW_ON = {
   players: { a: 'dist', d: 'a stranger (not party, not friends) closer than dist OF ME' },
-  noplayers: { a: 'dist sec', d: 'no strangers within dist of me for sec seconds' },
+  noplayers: { a: 'dist sec', d: 'no strangers within dist of me for the given time' },
   taken: { a: 'dist', d: "a stranger closer than dist OF THE STATE'S SPOT - it is claimed, move on" },
-  free: { a: 'dist sec', d: "nobody within dist of the state's spot for sec seconds - it came free" },
-  time: { a: 'sec', d: 'this long in the state' },
+  free: { a: 'dist sec', d: "nobody within dist of the state's spot for the given time - it came free" },
+  time: { a: '60 | 90s | 5m | 1m-3m', d: 'this long in the state; a range draws a fresh random on every entry' },
   hp_below: { a: 'pct', d: 'my HP under pct %' },
-  cleared: { a: 'sec', d: 'no takeable mobs around for sec seconds' },
+  cleared: { a: 'sec', d: 'no takeable mobs around for the given time (holds until he arrives at the spot/area)' },
   kills: { a: 'n', d: 'n mobs killed since entering' },
   pm: { a: '', d: 'a private message came while in this state' },
   back: { a: '', d: 'he is back on the map (the town trip / the location switch arrived)' },
@@ -2235,6 +2236,25 @@ function flowEdRender() {
   // the args control knows WHAT may go there: enumerable values come as a dropdown (the map's
   // real stars for "spot", the saved loc presets for "loc"), plain numbers as a number box,
   // no-argument verbs show nothing
+  // a typed number: [exact][– random up to][s|min] -> '60', '800-1200', '5m', '1m-3m'
+  function numArg(val, time, onCh, hint) {
+    const m = /^\s*(\d+)\s*(s|m)?\s*(?:-\s*(\d+)\s*(s|m)?)?\s*$/i.exec(val || '') || [];
+    const unit = ((m[4] || m[2] || '') + '').toLowerCase() === 'm' ? 'm' : 's';
+    const a = el('input', { type: 'number', value: m[1] || '', min: 0, style: 'width:54px', title: hint || '' });
+    const b = el('input', { type: 'number', value: m[3] || '', min: 0, placeholder: '±', style: 'width:54px',
+      title: 'random: blank = exactly the left number, filled = a fresh draw between the two on every entry' });
+    const u = time ? el('select', { style: 'width:52px', title: 'seconds or minutes' },
+      el('option', { value: 's', text: 's', selected: unit === 's' }),
+      el('option', { value: 'm', text: 'min', selected: unit === 'm' })) : null;
+    const out = () => {
+      const sfx = u && u.value === 'm' ? 'm' : '', A = a.value.trim(), B = b.value.trim();
+      if (A) onCh(A + sfx + (B ? '-' + B + sfx : ''));
+    };
+    a.onchange = b.onchange = out;
+    if (u) u.onchange = out;
+    return el('span', { class: 'row', style: 'gap:3px; align-items:center; flex-wrap:nowrap' },
+      a, el('span', { class: 'dim', text: '–' }), b, u);
+  }
   function argControl(verb, val, onCh) {
     const meta = FLOW_DO[verb] || {};
     let opts = null;
@@ -2243,6 +2263,7 @@ function flowEdRender() {
     else if (verb === 'spot') { const n = (ST() && ST().map && ST().map.spots) || 0; opts = ['next']; for (let k = 0; k < Math.max(n, num(val, 0) + 1); k++) opts.push(String(k)); }
     else if (verb === 'area') { const n = (ST() && ST().map && ST().map.areas) || 0; opts = ['next']; for (let k = 0; k < Math.max(n, num(val, 0) + 1); k++) opts.push(String(k)); }
     else if (verb === 'loc') opts = presetFiles.l.length ? [...presetFiles.l].sort() : null;
+    else if (verb === 'preset') opts = presetFiles.p.length ? [...presetFiles.p].sort() : null;
     else if (verb === 'pause' || verb === 'town') return el('span', { class: 'dim', text: '—', style: 'flex:1' });
     if (opts) {
       const sl = el('select', { style: 'flex:1; min-width:70px', title: meta.d || '' }, ...opts.map(o => el('option', { value: o, text: verb === 'spot' && o !== 'next' ? '★ ' + o : o, selected: o === val })));
@@ -2251,18 +2272,25 @@ function flowEdRender() {
       sl.onchange = () => onCh(sl.value);
       return sl;
     }
-    const isNum = verb === 'radius' || verb === 'pull_size';
-    const inp = el('input', { value: val, type: isNum ? 'number' : 'text', placeholder: meta.a || '', style: 'flex:1; min-width:60px', title: meta.d || '' });
+    if (verb === 'radius' || verb === 'pull_size') return numArg(val, false, onCh, meta.d || '');
+    const inp = el('input', { value: val, type: 'text', placeholder: meta.a || '', style: 'flex:1; min-width:60px', title: meta.d || '' });
     inp.onchange = () => onCh(inp.value.trim());
     return inp;
   }
   function condControl(cw, ca, onCh) {
     const meta = FLOW_ON[cw] || {};
-    if (cw === 'pm' || cw === 'always' || cw === 'back') return el('span', { class: 'dim', text: '—', style: 'width:84px' });
-    const one = ['players', 'taken', 'time', 'hp_below', 'cleared', 'kills'].includes(cw);
-    const inp = el('input', { value: ca, type: one ? 'number' : 'text', placeholder: meta.a || '', style: 'width:84px', title: meta.d || '' });
-    inp.onchange = () => onCh(inp.value.trim());
-    return inp;
+    if (cw === 'pm' || cw === 'always' || cw === 'back' || cw === 'anywhere') return el('span', { class: 'dim', text: '—', style: 'width:84px' });
+    if (cw === 'noplayers' || cw === 'free') {
+      // distance + a typed time, side by side
+      const parts = (ca || '').trim().split(/\s+/);
+      let sec = parts.slice(1).join('');
+      const d = el('input', { type: 'number', value: parts[0] || '', min: 0, placeholder: 'dist', style: 'width:64px', title: meta.d || '' });
+      const out = () => { if (d.value.trim()) onCh((d.value.trim() + ' ' + sec).trim()); };
+      d.onchange = out;
+      return el('span', { class: 'row', style: 'gap:4px; align-items:center; flex-wrap:nowrap' },
+        d, numArg(sec, true, v => { sec = v; out(); }, 'how long it must hold'));
+    }
+    return numArg(ca, cw === 'time' || cw === 'cleared', onCh, meta.d || '');
   }
   ed.append(el('h3', { text: 'Does (while in it)' }));
   st.do.forEach((d, j) => {
