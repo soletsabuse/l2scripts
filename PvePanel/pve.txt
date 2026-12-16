@@ -6456,13 +6456,18 @@ begin
   // pause check: "town + pause" means fly there and WAIT (the pause then holds him in town);
   // the far-from-map machinery drives him back once the state lets go (FlowWentTown keeps it on)
   if FlowTownGo then begin
-    FlowTownGo := false;
-    Say('[Flow]', 'To town: the buffer and the supplies', 0);
-    if TeleportToAden() then begin
-      TownBuff();
-      BuySupplies();
-    end else Say('[Flow]', 'could not reach the town', 128);
-    exit;
+    // a pack hanging on us is finished FIRST: porting out mid-fight drags the aggro along and
+    // no person leaves like that - the trip fires the moment nobody is hitting us
+    if AnyOnUs() then What := 'the town trip waits: finishing the mobs on us'
+    else begin
+      FlowTownGo := false;
+      Say('[Flow]', 'To town: the buffer and the supplies', 0);
+      if TeleportToAden() then begin
+        TownBuff();
+        BuySupplies();
+      end else Say('[Flow]', 'could not reach the town', 128);
+      exit;
+    end;
   end;
   if FlowPause and (not AnyOnUs()) then begin
     Phase := 'flow';
