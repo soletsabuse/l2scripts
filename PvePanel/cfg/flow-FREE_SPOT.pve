@@ -9,7 +9,7 @@ on=cleared 15 -> hunt
 on=pm -> Rest_in_town
 on=kills 100 -> hunt
 on=players 1000 -> hunt
-on=time 60 -> hunt
+on=time 120 -> hunt
 
 state=Rest_in_town
 do=town

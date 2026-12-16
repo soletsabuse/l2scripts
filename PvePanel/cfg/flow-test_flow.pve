@@ -1,0 +1,8 @@
+# flow "test_flow" - the panel's Flows page draws and edits this
+flow=test_flow
+start=farm
+
+state=farm
+do=farm pack
+
+pos=farm 80 80
