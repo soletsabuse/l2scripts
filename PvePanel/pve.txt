@@ -433,6 +433,7 @@ var
   PmCount: integer;                         // incoming PMs seen this run (the flow condition "pm")
   CfPartyLog: boolean;                      // party_log: the flow narrates itself into a fake party chat (our window only)
   LastEncCheck: cardinal;                   // the encounter book timer
+  AdenFailN: integer;                       // Aden teleports failed in a row (the skill reuse): pause only at 8
   GcLastTxt: string;                        // the party log: the same line twice in a row within 3 s stays quiet
   GcLastAt: cardinal;
   ChSeenTxt: array[0..11] of string;        // PM repeat ring: announces repeat on a timer, people do not
@@ -5095,9 +5096,24 @@ begin
     end;
     Say('[Return]', '=== Back to the spot ===', 128);
     if not TeleportToAden() then begin
-      if KeepOn() then PauseRun('the way back: could not get to Aden');
+      if not KeepOn() then exit;
+      // the escape skill is usually just on reuse after the last trip - waiting it out in town
+      // beats a dead stop; the pause comes only when it truly never lands
+      Inc(AdenFailN);
+      if AdenFailN >= 8 then begin
+        AdenFailN := 0;
+        PauseRun('the way back: could not get to Aden 8 times in a row');
+        exit;
+      end;
+      D := 30;
+      LastD := SkillLeft(ADEN_SKILL_ID) div 1000;
+      if LastD + 2 > D then D := LastD + 2;
+      if D > 600 then D := 600;
+      Say('[Return]', 'The Aden teleport did not land (reuse ' + IntToStr(LastD) + ' s) - another go in ' + IntToStr(D) + ' s', 128);
+      ReturnAfter := GetTickCount + cardinal(D) * 1000;
       exit;
     end;
+    AdenFailN := 0;
     Delay(RandIn(800, 1800));
     TownBuff();
     if not KeepOn() then exit;
@@ -6406,9 +6422,16 @@ begin
     exit;
   end;
   // far from the map (up in town after a death, started in town): back to the spot, or a pause - no run across the world
-  if (GetTickCount >= ReturnAfter) and FarFromMap() then begin
+  if FarFromMap() then begin
+    if GetTickCount < ReturnAfter then begin
+      // the town wait / a delayed retry (the Aden skill on reuse): STAND, no roaming round the town
+      Phase := 'return';
+      What := 'in town: the way back in ' + IntToStr((ReturnAfter - GetTickCount) div 1000) + ' s';
+      exit;
+    end;
     if (CfDeath = 'return') or FlowWentTown then begin
-      if not ReturnToSpot() then ReturnAfter := GetTickCount + 10000;
+      // ReturnToSpot may have set its own, longer retry (the teleport reuse): respected
+      if (not ReturnToSpot()) and (ReturnAfter <= GetTickCount) then ReturnAfter := GetTickCount + 10000;
     end else PauseRun('far from the map - bring the character there, or Alerts: When I die = back to the spot');
     exit;
   end;
@@ -6549,6 +6572,8 @@ begin
       ReturnAfter := GetTickCount + cardinal(RandIn(CfTownWaitMin, CfTownWaitMax)) * 1000;
       StartBuff := true;                      // the buffs are gone: the buffer before anything (when nothing hits us)
       Say('[PvE]', 'Alive again', 0);
+      GeoSeq := '';                           // a fresh window round the REVIVE town right away: its
+      GeoLoadedSeq := '';                     // K geo_far is what tells the way back to start
       NavStepReset();
       if RunOn then begin
         What := 'resurrected';
