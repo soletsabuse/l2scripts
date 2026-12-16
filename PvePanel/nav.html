@@ -2306,7 +2306,7 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Enter' && roomDraw) closeRoom();
   if (e.key === 'Escape' && roomDraw) { roomDraw = null; draw(); }
   if (e.key === 'Backspace' && roomDraw && roomDraw.pts.length > 1) { roomDraw.pts.pop(); draw(); e.preventDefault(); }
-  if ((e.key === 'z' || e.key === 'Z') && !e.ctrlKey && !e.metaKey && (tool === 'farea' || tool === 'spot')) {
+  if (e.code === 'KeyZ' && !e.ctrlKey && !e.metaKey && (tool === 'farea' || tool === 'spot')) {   // the physical key: any keyboard layout
     // the floor: stand the character on the storey, press Z - the area / the spot under the mouse takes his height
     const L0 = liveMain(), cz = L0 && L0.d && L0.d.u ? Math.round(L0.d.u.z) : 0;
     if (tool === 'farea' && selFarea >= 0 && fareas[selFarea]) {
