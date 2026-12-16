@@ -454,16 +454,22 @@ namespace PvePanel
                         {
                             int px = (int)Math.Round(ax + dx3 * s2 / steps), py = (int)Math.Round(ay + dy3 * s2 / steps);
                             int pi = py * w + px;
-                            if (!seen[pi] || thin[pi] || (clr[pi] != 0 && clr[pi] < 2)) return false;
+                            // a chord may cut INSIDE the arc the path drew: 4+ cells off the walls
+                            // (64 u) or it is no chord - the "2 cells is fine" pull hugged the wall
+                            // right AFTER every turn while the arc before it looked lovely
+                            if (!seen[pi] || thin[pi] || (clr[pi] != 0 && clr[pi] < 4)) return false;
                         }
                         return true;
                     }
                     int anchor = 0;
                     while (anchor < path.Count - 1)
                     {
-                        int reach = anchor + 1;
+                        int reach = -1;
                         for (int k2 = path.Count - 1; k2 > anchor; k2--)
                             if (LegOk(path[anchor], path[k2])) { reach = k2; break; }
+                        // a narrow pass never satisfies the chord margin: short hops along the raw
+                        // path itself instead of a node on every single cell
+                        if (reach < 0) reach = Math.Min(anchor + 8, path.Count - 1);
                         int nc = path[reach];
                         corridorNodes.Add("N " + (x0 + nc % w * Cell + Cell / 2) + " " + (y0 + nc / w * Cell + Cell / 2));
                         anchor = reach;
