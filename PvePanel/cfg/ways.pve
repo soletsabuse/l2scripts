@@ -15,3 +15,16 @@ teleport=_bbs_teleport?id=157&fromtown=6
 gk=30848 147684 25918 -2008
 hop=28158|149489 173545 -920|menu_select?ask=7000&reply=2
 resume=1
+way=PVE_MM_QUARRY
+teleport=
+resume=1
+way=MM_PVE_QUARRY
+teleport=
+resume=0
+way=PVE MM Quarry
+teleport=_bbs_teleport?id=162&fromtown=6
+gk=30848 147687 25903 -2008
+hop=32327|115019 -178242 -864|teleport_request >> teleport_4014943824_6_57_1209024542_1
+hop=0||
+hop=37011|171963 -173528 3440|enter_world_layer_global?id=501&pos=1
+resume=0

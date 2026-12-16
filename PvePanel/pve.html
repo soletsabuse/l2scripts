@@ -1798,7 +1798,7 @@ function renderHops() {
     npc.onchange = () => h.npc = Math.max(0, Math.round(num(npc.value, 0)));
     const pt = el('input', { placeholder: 'x y z (empty = here)', style: 'width:140px', title: 'walk here first; empty = the NPC must already be in sight' }); pt.value = h.point;
     pt.onchange = () => h.point = pt.value.trim();
-    const bp = el('input', { placeholder: 'bypass (empty = just the walk)', style: 'flex:1; min-width:120px', title: 'sent in that NPC\'s dialog (the Tools page catches them); empty = this hop only walks' }); bp.value = h.bp;
+    const bp = el('input', { placeholder: 'bypass · two clicks in one dialog: first >> second', style: 'flex:1; min-width:120px', title: 'sent in that NPC\'s dialog; a dialog of several clicks (open the list, then pick the place): write them in order with >> between, e.g.  teleport_request >> teleport_123_1 ; empty = this hop only walks' }); bp.value = h.bp;
     bp.onchange = () => h.bp = bp.value.trim();
     box.append(el('div', { class: 'row', style: 'margin-top:6px' }, el('span', { class: 'muted', text: 'then' }), npc, pt, bp,
       el('button', { class: 'icon ghost danger', text: '✕', title: 'Remove this hop', onclick: () => { wayDraft.hops.splice(i, 1); renderHops(); } })));

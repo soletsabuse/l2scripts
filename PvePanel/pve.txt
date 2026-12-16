@@ -5048,7 +5048,8 @@ end;
 function DoHop(k: integer): boolean;
 var i, Npc, HX, HY, HZ, NpcOID, Tries, FX, FY: integer;
   T: cardinal;
-  Bp, Lb: string;
+  Bp, Lb, Rest, One: string;
+  p: integer;
 begin
   result := false;
   Npc := 0; HX := 0; HY := 0; HZ := 0; Bp := '';
@@ -5096,7 +5097,22 @@ begin
         PDelay(RandIn(600, 1100));
       end;
     end;
-    Engine.BypassToServer(Bp);
+    // a dialog of several clicks ("teleport_request >> teleport_..._1": the list first, then the
+    // destination): every step in order, a human pause between them - the landing judges the lot
+    Rest := Bp;
+    while Rest <> '' do begin
+      p := Pos('>>', Rest);
+      if p > 0 then begin
+        One := Trim(Copy(Rest, 1, p - 1));
+        Rest := Trim(Copy(Rest, p + 2, Length(Rest)));
+      end else begin
+        One := Trim(Rest);
+        Rest := '';
+      end;
+      if One = '' then continue;
+      Engine.BypassToServer(One);
+      if Rest <> '' then PDelay(RandIn(900, 1500));
+    end;
     PDelay(700);
     Engine.ConfirmDialog(true);
     // the landing is watched, not slept through: on at once when the jump shows (up to 6 s)
